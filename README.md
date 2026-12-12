@@ -187,3 +187,7 @@ go test -race ./...
 - 服务端数据保存在 JSON 文件中，单实例运行。
 - 没有 Linux 桌面客户端；macOS / Windows 安装包没有代码签名。
 - 更新提示只负责下载，不会自动替换安装。
+
+## 许可证
+
+[GNU General Public License v3.0](LICENSE)。依赖的第三方库（wireguard-go、Wails、Bubble Tea、golang.org/x 等）使用各自的 MIT / BSD / Apache-2.0 许可证；Windows 安装包附带的 `wintun.dll` 来自 [wintun.net](https://www.wintun.net)，按其预编译版本许可证原样分发。
