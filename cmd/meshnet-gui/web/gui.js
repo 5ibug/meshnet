@@ -158,7 +158,9 @@ function render(r) {
     ["IPv6", st.ipv6 ? "可用" : "不可用"],
   ];
   if (st.portmap) facts.push(["端口映射", st.portmap]);
+  facts.push(["子网路由", h("span", null, routesSummary(st), " ", h("button", { class: "link", onclick: () => openRoutes(st) }, "设置"))]);
   $("#facts").replaceChildren(...facts.flatMap(([k, v, bad]) => [h("dt", null, k), h("dd", { class: bad ? "bad" : null }, v)]));
+  lastStatus = st;
 
   const peers = st.peers || [];
   const online = peers.filter((p) => p.online).length;
@@ -177,14 +179,78 @@ function peerRow(p) {
     via = h("span", { class: "via off" }, "离线");
   }
   const sub = [OS[p.os] || p.os, p.path !== "offline" && (p.rx_bytes + p.tx_bytes) ? `收 ${fmtBytes(p.rx_bytes)} · 发 ${fmtBytes(p.tx_bytes)}` : "", p.path === "offline" ? fmtAgo(p.last_seen) : ""].filter(Boolean).join("  ");
+  const routes = (p.routes || []).map((r) => r.active
+    ? h("span", { class: "peer-route" }, `经它访问局域网 ${r.prefix}`)
+    : h("span", { class: "peer-route unused", title: r.note || "" }, `转发 ${r.prefix}（未使用：${r.note || "未知原因"}）`));
   return h("li", { class: "peer" + (p.online ? "" : " off") },
-    h("div", { class: "peer-name" }, p.name, h("span", { class: "peer-sub" }, sub)),
+    h("div", { class: "peer-name" }, p.name, h("span", { class: "peer-sub" }, sub), ...routes),
     h("span", { class: "ip" }, p.ip),
     h("span", { class: "via-cell" }, via),
     h("span", { class: "peer-actions" },
       h("button", { class: "chip", onclick: () => copy(p.ip), title: "复制 IP" }, "复制 IP"),
       p.dns_name ? h("button", { class: "chip", onclick: () => copy(p.dns_name), title: p.dns_name }, "复制域名") : null));
 }
+
+// ---------- 子网路由 ----------
+
+let lastStatus = null;
+
+function routeParts(st) {
+  const adv = st.advertise_routes || [];
+  const approved = (st.self && st.self.routes) || [];
+  return { on: adv.filter((r) => approved.includes(r)), pending: adv.filter((r) => !approved.includes(r)) };
+}
+
+function routesSummary(st) {
+  const { on, pending } = routeParts(st);
+  const parts = [];
+  if (on.length) parts.push("转发 " + on.join("、"));
+  if (pending.length) parts.push(pending.join("、") + " 待批准");
+  if (!parts.length) parts.push("未开启");
+  if (st.accept_routes === false) parts.push("不使用其他设备的");
+  return parts.join("；");
+}
+
+function renderRoutesHint(st) {
+  const { on, pending } = routeParts(st);
+  const hint = $("#routes-hint");
+  if (pending.length) {
+    hint.replaceChildren(h("span", { class: "pending" }, `${pending.join("、")} 等待批准：`), "在网页面板的设备列表中点“批准转发”。");
+  } else if (on.length) {
+    hint.textContent = `已批准，其他设备正在经本机访问 ${on.join("、")}。`;
+  } else {
+    hint.textContent = "保存后需要在网页面板中批准，转发才会生效。";
+  }
+}
+
+function openRoutes(st) {
+  $("#routes-input").value = (st.advertise_routes || []).join(", ");
+  $("#routes-accept").checked = st.accept_routes !== false;
+  $("#routes-error").textContent = "";
+  renderRoutesHint(st);
+  $("#routes-dlg").showModal();
+  $("#routes-input").focus();
+}
+
+$("#routes-form").addEventListener("submit", async (e) => {
+  if (e.submitter && e.submitter.value !== "save") return;
+  e.preventDefault();
+  const btn = $("#routes-save");
+  btn.disabled = true;
+  $("#routes-error").textContent = "";
+  try {
+    const r = await api("POST", "/prefs", { advertise: $("#routes-input").value, accept: $("#routes-accept").checked });
+    const st = r.status;
+    const { pending } = routeParts(st);
+    $("#routes-dlg").close();
+    toast(pending.length ? `已申请转发 ${pending.join("、")}，请在网页面板批准` : "已保存");
+    refresh();
+  } catch (err) {
+    $("#routes-error").textContent = err.message;
+  } finally {
+    btn.disabled = false;
+  }
+});
 
 // ---------- 版本与更新 ----------
 

@@ -3,6 +3,7 @@ package client
 import (
 	"encoding/json"
 	"errors"
+	"net/netip"
 	"os"
 	"path/filepath"
 
@@ -19,6 +20,10 @@ type State struct {
 	Disconnected bool `json:"disconnected,omitempty"`
 	// OperatorUID 是除 root 外允许通过本地接口控制客户端的本机用户（macOS / Linux），0 表示没有。
 	OperatorUID int `json:"operator_uid,omitempty"`
+	// AdvertiseRoutes 是本机申请为其他设备转发的局域网网段（子网路由），需要在网页上批准后生效。
+	AdvertiseRoutes []netip.Prefix `json:"advertise_routes,omitempty"`
+	// NoAcceptRoutes 为 true 时不使用其他设备转发的网段。
+	NoAcceptRoutes bool `json:"no_accept_routes,omitempty"`
 }
 
 // DefaultStatePath 返回默认状态文件路径。

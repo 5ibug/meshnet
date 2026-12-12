@@ -95,6 +95,7 @@ func (s *Server) registerAdmin() {
 	s.mux.HandleFunc("GET /admin/api/devices", s.requireAdmin(s.adminListDevices))
 	s.mux.HandleFunc("PATCH /admin/api/devices/{id}", s.requireAdmin(s.adminRenameDevice))
 	s.mux.HandleFunc("DELETE /admin/api/devices/{id}", s.requireAdmin(s.adminDeleteDevice))
+	s.mux.HandleFunc("PUT /admin/api/devices/{id}/routes", s.requireAdmin(s.adminSetRoutes))
 	s.mux.HandleFunc("GET /admin/api/users", s.requireAdmin(s.adminListUsers))
 	s.mux.HandleFunc("POST /admin/api/users", s.requireAdmin(s.adminCreateUser))
 	s.mux.HandleFunc("PATCH /admin/api/users/{name}", s.requireAdmin(s.adminUpdateUser))
@@ -250,23 +251,26 @@ type adminPeer struct {
 }
 
 type adminDevice struct {
-	ID            string      `json:"id"`
-	Name          string      `json:"name"`
-	User          string      `json:"user"`
-	OS            string      `json:"os"`
-	IP            netip.Addr  `json:"ip"`
-	Online        bool        `json:"online"`
-	LastSeen      time.Time   `json:"last_seen"`
-	Created       time.Time   `json:"created"`
-	Endpoints     []string    `json:"endpoints"`
-	NAT           string      `json:"nat,omitempty"`
-	IPv6          bool        `json:"ipv6,omitempty"`
-	PortMap       string      `json:"portmap,omitempty"`
-	Version       string      `json:"version,omitempty"`
-	DNSName       string      `json:"dns_name,omitempty"`
-	RelaySent     uint64      `json:"relay_sent"`
-	RelayReceived uint64      `json:"relay_received"`
-	Peers         []adminPeer `json:"peers"`
+	ID        string     `json:"id"`
+	Name      string     `json:"name"`
+	User      string     `json:"user"`
+	OS        string     `json:"os"`
+	IP        netip.Addr `json:"ip"`
+	Online    bool       `json:"online"`
+	LastSeen  time.Time  `json:"last_seen"`
+	Created   time.Time  `json:"created"`
+	Endpoints []string   `json:"endpoints"`
+	NAT       string     `json:"nat,omitempty"`
+	IPv6      bool       `json:"ipv6,omitempty"`
+	// Routes 是设备申请转发的网段，ApprovedRoutes 是其中已批准（正在生效）的
+	Routes         []netip.Prefix `json:"routes"`
+	ApprovedRoutes []netip.Prefix `json:"approved_routes"`
+	PortMap        string         `json:"portmap,omitempty"`
+	Version        string         `json:"version,omitempty"`
+	DNSName        string         `json:"dns_name,omitempty"`
+	RelaySent      uint64         `json:"relay_sent"`
+	RelayReceived  uint64         `json:"relay_received"`
+	Peers          []adminPeer    `json:"peers"`
 }
 
 func (s *Server) adminDevicesLocked() []adminDevice {
@@ -281,6 +285,7 @@ func (s *Server) adminDevicesLocked() []adminDevice {
 			ID: d.ID, Name: d.Name, DNSName: protocol.FQDN(d.Name), User: d.User, OS: d.OS, IP: d.IP,
 			Online: s.online[d.NodeKey], LastSeen: d.LastSeen, Created: d.Created,
 			Endpoints: []string{}, Peers: []adminPeer{},
+			Routes: append([]netip.Prefix{}, d.Routes...), ApprovedRoutes: append([]netip.Prefix{}, effectiveRoutes(d)...),
 		}
 		st := stats[d.NodeKey]
 		ad.RelaySent, ad.RelayReceived = st.BytesSent, st.BytesReceived

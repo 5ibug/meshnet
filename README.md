@@ -6,6 +6,7 @@
 - **连不上自动中继**：打洞失败时经服务器中继，切换过程中连接不断
 - **全程加密**：基于 WireGuard，中继服务器看不到数据内容
 - **MagicDNS**：用 `nas.mesh`、`office-pc.mesh` 访问其他设备
+- **子网路由**：一台设备转发它所在的局域网，其他设备不装客户端也能被访问（NAS、打印机、路由器管理页）
 - **开着代理也能用**：Clash 等代理开启 TUN 模式时，P2P 流量自动绕过代理
 - **休眠、换网自动恢复**：检测到休眠唤醒或网络变化后立即重新连接
 - **桌面客户端**（macOS / Windows）、**终端界面**和**命令行**（macOS / Windows / Linux）
@@ -54,6 +55,7 @@ sudo meshnet login       # 在浏览器中登录并批准本设备
 meshnet tui              # 终端界面：状态、设备列表、连接方式
 meshnet status           # 各设备是直连还是中继、延迟、流量（--json 输出给脚本）
 meshnet down / up        # 断开 / 重新连接
+meshnet set --advertise-routes 192.168.1.0/24   # 转发本机所在的局域网（见下文）
 sudo meshnet logout      # 把本设备从网络中移除
 meshnet version          # 版本号，并检查是否有新版本
 ```
@@ -79,6 +81,18 @@ tar xzf meshnet.tar.gz && sudo ./meshnet-linux-amd64/meshnet install && sudo mes
 ### MagicDNS
 
 同账号的设备可以用 `设备名.mesh` 访问，如 `ssh macmini.mesh`。中文设备名使用 punycode 形式（`meshnet status` 会显示）。客户端在虚拟网段倒数第二个地址（默认 `10.88.255.254`）上应答 DNS，只接管 `.mesh` 域名：macOS 写入 `/etc/resolver/mesh`，Linux 通过 systemd-resolved 只对虚拟网卡生效，Windows 添加 NRPT 策略。客户端退出时自动恢复；不想改动系统 DNS 用 `meshnet up --no-dns`。
+
+### 子网路由
+
+让同账号的设备经某台设备访问它所在的局域网，局域网里的设备不需要安装 MeshNet：
+
+```bash
+sudo meshnet set --advertise-routes 192.168.1.0/24   # 在局域网里的一台设备上执行，多个网段用逗号分隔
+sudo meshnet set --advertise-routes ""               # 停止转发
+sudo meshnet set --accept-routes=false               # 本机不使用其他设备转发的网段
+```
+
+桌面客户端在“子网路由”一行点“设置”即可。网段在网页面板的设备列表里点“批准转发”后才会生效（账号本人或管理员均可批准）。转发由客户端在用户态完成（TCP、UDP 和 ping），不需要开启系统的 IP 转发；其他设备会自动添加系统路由。与本机所在局域网重叠的网段不会被使用，避免本地访问绕远路。
 
 ## 自建服务端
 
@@ -184,7 +198,7 @@ go test -race ./...
 ## 已知限制
 
 - 双方都是对称型 NAT、路由器都不支持端口映射、且没有都可用的 IPv6 时无法直连，只能走中继。
-- 只支持 IPv4 虚拟地址。
+- 只支持 IPv4 虚拟地址，子网路由也只支持 IPv4 网段。
 - 服务端数据保存在单个 SQLite 文件中，只能单实例运行。
 - 没有 Linux 桌面客户端；macOS / Windows 安装包没有代码签名。
 - 更新提示只负责下载，不会自动替换安装。

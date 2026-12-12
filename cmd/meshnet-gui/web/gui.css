@@ -189,3 +189,21 @@ main { overflow-y: auto; padding: 16px 18px; display: grid; gap: 14px; align-con
   .ver { display: none; }
 }
 @media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
+
+/* ---------- 子网路由 ---------- */
+.dlg-body { padding: 20px 22px 4px; }
+.dlg-body h2 { font-size: 17px; }
+.dlg-text { margin: 6px 0 14px; color: var(--muted); font-size: 12px; }
+.field { display: grid; gap: 6px; font-size: 12px; color: var(--muted); }
+.field input {
+  font: inherit; font-size: 13px; color: var(--ink); background: var(--bg);
+  border: 1px solid var(--line); border-radius: 4px; padding: 7px 9px;
+  user-select: text; -webkit-user-select: text;
+}
+.field input:focus { outline: 2px solid var(--focus); outline-offset: -1px; }
+.dlg-hint { margin: 6px 0 12px; font-size: 12px; color: var(--muted); min-height: 1em; }
+.dlg-hint .pending { color: var(--relay); }
+.dlg-error { margin: 8px 0 0; font-size: 12px; color: var(--danger); min-height: 1em; }
+.facts .link { font-size: 12px; padding: 0; }
+.peer-route { display: block; font-size: 12px; color: var(--direct); font-weight: 400; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.peer-route.unused { color: var(--muted); }

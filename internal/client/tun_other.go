@@ -14,3 +14,6 @@ const systemStatePath = "meshnet-state.json"
 func createOSTUN(netip.Addr, netip.Prefix, int) (tun.Device, error) {
 	return nil, errors.New("当前系统暂不支持")
 }
+
+func addOSRoute(string, netip.Prefix) error { return errors.ErrUnsupported }
+func delOSRoute(string, netip.Prefix) error { return errors.ErrUnsupported }

@@ -44,3 +44,12 @@ func runAll(cmds [][]string) error {
 	}
 	return nil
 }
+
+// addOSRoute / delOSRoute 添加、删除经虚拟网卡的路由（子网路由）。
+func addOSRoute(tunName string, p netip.Prefix) error {
+	return runAll([][]string{{"route", "-q", "-n", "add", "-inet", p.String(), "-interface", tunName}})
+}
+
+func delOSRoute(tunName string, p netip.Prefix) error {
+	return runAll([][]string{{"route", "-q", "-n", "delete", "-inet", p.String(), "-interface", tunName}})
+}

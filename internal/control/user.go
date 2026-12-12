@@ -66,6 +66,7 @@ func (s *Server) registerUser() {
 	s.mux.HandleFunc("GET /user/api/devices", s.requireUser(s.userListDevices))
 	s.mux.HandleFunc("PATCH /user/api/devices/{id}", s.requireUser(s.userRenameDevice))
 	s.mux.HandleFunc("DELETE /user/api/devices/{id}", s.requireUser(s.userDeleteDevice))
+	s.mux.HandleFunc("PUT /user/api/devices/{id}/routes", s.requireUser(s.userSetRoutes))
 	s.mux.HandleFunc("GET /user/api/authorize/{code}", s.requireUser(s.userGetAuthorize))
 	s.mux.HandleFunc("POST /user/api/authorize/{code}", s.requireUser(s.userPostAuthorize))
 

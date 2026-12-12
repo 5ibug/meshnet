@@ -330,3 +330,7 @@ dialog p { margin: 0; color: var(--ink-2); }
   * { transition: none !important; }
 }
 #dialog-text { white-space: pre-line; }
+
+/* 子网路由 */
+.routes .route-on { color: var(--direct); }
+.routes .route-pending { color: var(--relay); }

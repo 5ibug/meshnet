@@ -11,6 +11,7 @@ import (
 	"io/fs"
 	"log"
 	"net/http"
+	"net/netip"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -23,6 +24,7 @@ import (
 	"github.com/wailsapp/wails/v3/pkg/events"
 
 	"github.com/5ibug/meshnet/internal/client"
+	"github.com/5ibug/meshnet/internal/protocol"
 )
 
 var version = "dev"
@@ -366,6 +368,29 @@ func (g *gui) routes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/logout", simple(func(ctx context.Context) error { return g.lc.Logout(ctx) }))
 	mux.HandleFunc("POST /api/login", simple(g.login))
 	mux.HandleFunc("POST /api/install", simple(func(context.Context) error { return installService() }))
+	mux.HandleFunc("POST /api/prefs", func(w http.ResponseWriter, r *http.Request) {
+		var req struct {
+			Advertise string `json:"advertise"`
+			Accept    bool   `json:"accept"`
+		}
+		if json.NewDecoder(r.Body).Decode(&req) != nil {
+			writeErr(w, errors.New("请求格式错误"))
+			return
+		}
+		routes, err := protocol.ParseRoutes(req.Advertise, netip.Prefix{})
+		if err != nil {
+			writeErr(w, err)
+			return
+		}
+		ctx, cancel := context.WithTimeout(r.Context(), 15*time.Second)
+		defer cancel()
+		st, err := g.lc.SetPrefs(ctx, client.Prefs{AdvertiseRoutes: &routes, AcceptRoutes: &req.Accept})
+		if err != nil {
+			writeErr(w, err)
+			return
+		}
+		writeJSON(w, map[string]any{"status": st})
+	})
 	mux.HandleFunc("POST /api/copy", func(w http.ResponseWriter, r *http.Request) {
 		var req struct{ Text string }
 		if json.NewDecoder(r.Body).Decode(&req) != nil || req.Text == "" {

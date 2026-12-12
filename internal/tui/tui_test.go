@@ -37,6 +37,16 @@ func TestViews(t *testing.T) {
 		"no daemon":   {err: client.ErrNotRunning, width: 80, height: 24},
 		"other err":   {err: errors.New("boom"), width: 40, height: 10},
 	}
+	routes := sample()
+	lan, office := netip.MustParsePrefix("192.168.1.0/24"), netip.MustParsePrefix("172.16.0.0/16")
+	routes.AdvertiseRoutes = []netip.Prefix{lan, office}
+	routes.Self.Routes = []netip.Prefix{lan}
+	routes.Peers[1].Routes = []client.RouteInfo{{Prefix: netip.MustParsePrefix("192.168.50.0/24"), Active: true}, {Prefix: lan, Note: "与本机所在局域网重叠"}}
+	cases["routes"] = &model{st: routes, width: 110, height: 30}
+	if v := cases["routes"].View(); !strings.Contains(v, "转发局域网 192.168.1.0/24") || !strings.Contains(v, "申请转发 172.16.0.0/16") ||
+		!strings.Contains(v, "经 nas 访问局域网 192.168.50.0/24") || !strings.Contains(v, "未使用：与本机所在局域网重叠") {
+		t.Fatalf("子网路由显示不完整:\n%s", v)
+	}
 	for name, m := range cases {
 		v := m.View()
 		if strings.TrimSpace(v) == "" {

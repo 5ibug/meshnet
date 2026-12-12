@@ -93,6 +93,9 @@ type Node struct {
 	// Session 是对端客户端进程的会话 ID（每次启动随机生成，在线时才有值）。
 	// 它变化说明对端重启过，本端需要丢弃旧的 WireGuard 会话、立即重新握手。
 	Session string `json:"session,omitempty"`
+	// Routes 是该设备转发的局域网网段（子网路由，已经账号主人批准）。
+	// 其他设备访问这些网段时经它转发。
+	Routes []netip.Prefix `json:"routes,omitempty"`
 }
 
 // NetMap 是客户端需要知道的全部网络信息。
@@ -117,6 +120,8 @@ type ReportRequest struct {
 	PortMap string `json:"portmap,omitempty"`
 	// Version 是客户端版本号。
 	Version string `json:"version,omitempty"`
+	// Routes 是本机申请转发的局域网网段（子网路由），需要账号主人在网页上批准后才生效。
+	Routes []netip.Prefix `json:"routes,omitempty"`
 }
 
 // PeerStatus 是本机到某个对端的连接方式。

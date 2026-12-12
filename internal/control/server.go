@@ -383,6 +383,7 @@ func (s *Server) nodeLocked(d *deviceRec) protocol.Node {
 		Online:   s.online[d.NodeKey],
 		LastSeen: d.LastSeen,
 		Session:  s.sessions[d.NodeKey],
+		Routes:   effectiveRoutes(d),
 	}
 	if s.online[d.NodeKey] {
 		if rep := s.reports[d.NodeKey]; rep != nil {
@@ -744,6 +745,7 @@ func (s *Server) handleReport(w http.ResponseWriter, r *http.Request) {
 	old := s.reports[d.NodeKey]
 	s.reports[d.NodeKey] = &deviceReport{Endpoints: req.Endpoints, NAT: req.NAT, IPv6: req.IPv6, PortMap: req.PortMap, Version: req.Version, Peers: req.Peers, Time: time.Now()}
 	d.LastSeen = time.Now()
+	s.setAdvertisedLocked(d, req.Routes)
 	// 候选地址变化才需要通知其他设备（连接方式变化只用于后台展示）
 	if old == nil || !sameAddrs(old.Endpoints, req.Endpoints) {
 		s.bumpLocked(d.User)

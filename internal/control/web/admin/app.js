@@ -280,7 +280,7 @@ function deviceRow(d) {
   if (d.online && d.nat) via = h("div", null, via, h("span", { class: "cell-sub" }, "NAT：" + natName(d.nat) + (d.ipv6 ? "，IPv6 可用" : "") + (d.portmap ? "，端口映射 " + d.portmap : "")));
 
   return h("tr", null,
-    h("td", null, d.name, h("span", { class: "cell-sub" }, [osName(d.os), d.dns_name, d.version && "v" + d.version].filter(Boolean).join("  ·  "))),
+    h("td", null, d.name, h("span", { class: "cell-sub" }, [osName(d.os), d.dns_name, d.version && "v" + d.version].filter(Boolean).join("  ·  ")), routesInfo(d)),
     h("td", null, d.user),
     h("td", { class: "ip" }, d.ip),
     h("td", null, h("span", { class: "state" + (d.online ? "" : " off") }, d.online ? "在线" : "离线")),
@@ -288,6 +288,7 @@ function deviceRow(d) {
     h("td", { class: "num" }, fmtBytes(d.relay_sent + d.relay_received)),
     h("td", null, d.online ? "现在" : fmtAgo(d.last_seen)),
     h("td", { class: "actions" },
+      routesAction(d),
       h("button", { class: "btn-text", onclick: () => renameDevice(d) }, "重命名"),
       h("button", { class: "btn-text danger", onclick: () => removeDevice(d) }, "移除")));
 }

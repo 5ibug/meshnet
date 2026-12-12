@@ -129,3 +129,49 @@ function ask({ title, text, ok, danger, input }) {
   });
 }
 
+
+// ---------- 子网路由 ----------
+// 两个页面都有 api(method, path, body) 与 act(fn, okMsg)，路径相对各自的接口前缀。
+
+function routeState(d) {
+  const approved = d.approved_routes || [];
+  const pending = (d.routes || []).filter((r) => !approved.includes(r));
+  return { approved, pending };
+}
+
+// routesInfo 返回设备名下方的子网路由说明；设备没有申请转发时返回空。
+function routesInfo(d) {
+  const { approved, pending } = routeState(d);
+  if (!approved.length && !pending.length) return "";
+  return h("span", { class: "cell-sub routes" },
+    approved.length ? h("span", { class: "route-on" }, "转发局域网 " + approved.join("、")) : "",
+    approved.length && pending.length ? "；" : "",
+    pending.length ? h("span", { class: "route-pending" }, "申请转发 " + pending.join("、") + "，待批准") : "");
+}
+
+// routesAction 返回“批准转发 / 停用转发”按钮；设备没有申请转发时返回空。
+function routesAction(d) {
+  const { approved, pending } = routeState(d);
+  if (pending.length) {
+    return h("button", { class: "btn-text", onclick: async () => {
+      const ok = await ask({
+        title: `允许 ${d.name} 转发局域网？`,
+        text: `同一账号下的其他设备将可以经 ${d.name} 访问 ${pending.join("、")} 中的设备（如 NAS、打印机、路由器管理页）。\n只批准你信任的设备。`,
+        ok: "批准转发",
+      });
+      if (ok) act(() => api("PUT", "/devices/" + encodeURIComponent(d.id) + "/routes", { approved: d.routes }),
+        `已批准 ${d.name} 转发 ${d.routes.join("、")}`);
+    } }, "批准转发");
+  }
+  if (approved.length) {
+    return h("button", { class: "btn-text", onclick: async () => {
+      const ok = await ask({
+        title: `停用 ${d.name} 的子网路由？`,
+        text: `其他设备将不能再经 ${d.name} 访问 ${approved.join("、")}。设备的申请会保留，之后可以重新批准。`,
+        ok: "停用转发", danger: true,
+      });
+      if (ok) act(() => api("PUT", "/devices/" + encodeURIComponent(d.id) + "/routes", { approved: [] }), `已停用 ${d.name} 的子网路由`);
+    } }, "停用转发");
+  }
+  return "";
+}

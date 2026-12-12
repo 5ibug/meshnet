@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os/exec"
 	"runtime"
+	"slices"
 	"strings"
 	"time"
 
@@ -327,7 +328,31 @@ func (m *model) header() string {
 	if st.PortMap != "" {
 		info = append(info, "端口映射 "+st.PortMap)
 	}
-	return line + "\n" + self + "\n" + sMuted.Render(strings.Join(info, "   "))
+	out := line + "\n" + self + "\n" + sMuted.Render(strings.Join(info, "   "))
+	if r := selfRoutes(st); r != "" {
+		out += "\n" + r
+	}
+	return out
+}
+
+// selfRoutes 描述本机为其他设备转发的网段（子网路由）。
+func selfRoutes(st *client.Status) string {
+	var on, pending []string
+	for _, r := range st.AdvertiseRoutes {
+		if slices.Contains(st.Self.Routes, r) {
+			on = append(on, r.String())
+		} else {
+			pending = append(pending, r.String())
+		}
+	}
+	var parts []string
+	if len(on) > 0 {
+		parts = append(parts, "转发局域网 "+strings.Join(on, "、"))
+	}
+	if len(pending) > 0 {
+		parts = append(parts, sRelay.Render("申请转发 "+strings.Join(pending, "、")+"，等待在网页上批准"))
+	}
+	return strings.Join(parts, "   ")
 }
 
 func (m *model) body() string {
@@ -413,6 +438,20 @@ func (m *model) table() string {
 			l = sSel.Render(plain.String())
 		}
 		b.WriteString(l + "\n")
+	}
+	// 其他设备转发的局域网
+	var routes []string
+	for _, p := range m.st.Peers {
+		for _, r := range p.Routes {
+			if r.Active {
+				routes = append(routes, fmt.Sprintf("经 %s 访问局域网 %v", p.Name, r.Prefix))
+			} else {
+				routes = append(routes, sMuted.Render(fmt.Sprintf("%s 转发 %v（未使用：%s）", p.Name, r.Prefix, r.Note)))
+			}
+		}
+	}
+	if len(routes) > 0 {
+		b.WriteString("\n" + strings.Join(routes, "\n") + "\n")
 	}
 	return b.String()
 }

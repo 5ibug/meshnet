@@ -107,6 +107,26 @@
   </div>
 </dialog>
 
+<dialog class="upd routes-dlg" id="routes-dlg" aria-labelledby="routes-title">
+  <form method="dialog" id="routes-form">
+    <div class="dlg-body">
+      <h2 id="routes-title">子网路由</h2>
+      <p class="dlg-text">让同账号的其他设备经本机访问本机所在的局域网，例如家里的 NAS、打印机、路由器管理页，那些设备不需要安装 MeshNet。</p>
+      <label class="field">
+        <span>本机转发的局域网网段</span>
+        <input id="routes-input" placeholder="例如 192.168.1.0/24，多个用逗号分隔" autocomplete="off" spellcheck="false">
+      </label>
+      <p class="dlg-hint" id="routes-hint"></p>
+      <label class="check"><input type="checkbox" id="routes-accept"> 使用其他设备转发的网段</label>
+      <p class="dlg-error" id="routes-error" role="alert"></p>
+    </div>
+    <div class="upd-actions">
+      <button class="btn" value="cancel" formnovalidate>取消</button>
+      <button class="btn primary" id="routes-save" value="save">保存</button>
+    </div>
+  </form>
+</dialog>
+
 <div class="toast" id="toast" role="status" aria-live="polite"></div>
 
 <script src="/gui.js"></script>

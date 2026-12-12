@@ -9,9 +9,11 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"net"
 	"net/netip"
 	"os"
 	"runtime"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -67,6 +69,8 @@ type Options struct {
 	DisableDirect bool
 	// OnConn 在 P2P 连接层创建后调用（测试用）。
 	OnConn func(*magicsock.Conn)
+	// SubnetDial 是子网路由转发时连接局域网设备的方法，为空时直接连接（测试用）。
+	SubnetDial func(ctx context.Context, network, addr string) (net.Conn, error)
 
 	// MakeTUN 创建并配置虚拟网卡。为空时使用系统虚拟网卡（需要管理员权限）。
 	// 测试中用用户态网络栈替代。
@@ -227,6 +231,9 @@ func Run(ctx context.Context, o Options) error {
 	dns := newMagicDNS(nm.Prefix)
 	tunName, _ := tdev.Name()
 	tdev = wrapLoopback(tdev, nm.Self.IP, dns)
+	sub := newSubnetForwarder(o.MTU, o.SubnetDial, o.logf)
+	defer sub.close()
+	tdev = wrapSubnet(tdev, sub, o.MTU)
 	if o.MakeTUN == nil && !o.DisableMagicDNS {
 		if undo, err := configureDNS(tunName, dns.ip, dns.suffix); err != nil {
 			o.logf("MagicDNS 未启用: %v", err)
@@ -291,8 +298,10 @@ func Run(ctx context.Context, o Options) error {
 		return err
 	}
 
-	e := &engine{opts: &o, wg: wg, ms: ms, rc: rc, dns: dns, peers: map[key.Public]peerConf{}}
+	e := &engine{opts: &o, wg: wg, ms: ms, rc: rc, dns: dns, sub: sub, tunName: tunName, reportNow: reportNow,
+		peers: map[key.Public]peerConf{}, osRoutes: map[netip.Prefix]bool{}}
 	e.status.st, e.status.version, e.status.started = st, o.Version, time.Now()
+	e.prefs.advertise, e.prefs.accept = st.AdvertiseRoutes, !st.NoAcceptRoutes
 	if err := e.apply(nm); err != nil {
 		return err
 	}
@@ -355,6 +364,20 @@ type engine struct {
 
 	pollMu     sync.Mutex
 	pollCancel context.CancelFunc
+
+	// 子网路由
+	sub       *subnetForwarder
+	tunName   string
+	reportNow chan struct{}
+	applyMu   sync.Mutex // apply 与 reapplyRoutes 互斥
+	lastNM    *protocol.NetMap
+	osRoutes  map[netip.Prefix]bool // 已添加到系统路由表的网段
+	prefs     struct {
+		sync.Mutex
+		advertise []netip.Prefix
+		accept    bool
+	}
+	routeNotes map[netip.Prefix]string // 对端转发、但本机没有使用的网段及原因（状态显示用）
 }
 
 func (e *engine) setPollCancel(f context.CancelFunc) {
@@ -383,7 +406,7 @@ func (e *engine) reportLoop(ctx context.Context, st *State, trigger <-chan struc
 	var last []byte
 	var lastAt time.Time
 	report := func() {
-		req := protocol.ReportRequest{Endpoints: e.ms.Endpoints(), NAT: e.ms.NAT(), IPv6: e.ms.IPv6(), Peers: e.ms.PeerStatus(), PortMap: e.ms.PortMap(), Version: e.status.version}
+		req := protocol.ReportRequest{Endpoints: e.ms.Endpoints(), NAT: e.ms.NAT(), IPv6: e.ms.IPv6(), Routes: e.advertised(), Peers: e.ms.PeerStatus(), PortMap: e.ms.PortMap(), Version: e.status.version}
 		if req.Endpoints == nil {
 			req.Endpoints = []netip.AddrPort{}
 		}
@@ -456,6 +479,8 @@ func (e *engine) netmonLoop(ctx context.Context, rc *relay.Client) {
 			rc.Reconnect()
 			e.cancelPoll()
 			go e.ms.UpdateEndpoints(ctx)
+			// 本机所在的局域网可能变了（例如回到家）：重新判断哪些子网路由要用
+			go e.reapplyRoutes()
 		}
 	}
 }
@@ -483,13 +508,17 @@ type peerConf struct {
 	ip netip.Addr
 	// session 是最近一次见到的对端会话 ID（对端离线时保留旧值，用来识别"重启后重新上线"）。
 	session string
+	routes  []netip.Prefix // 经该对端访问的子网路由
 }
 
 // apply 把网络地图增量地同步到 WireGuard 的对端列表。
 func (e *engine) apply(nm *protocol.NetMap) error {
+	e.applyMu.Lock()
+	defer e.applyMu.Unlock()
+	accepted, notes := e.acceptRoutes(nm)
 	want := make(map[key.Public]peerConf, len(nm.Peers))
 	for _, p := range nm.Peers {
-		pc := peerConf{ip: p.IP, session: p.Session}
+		pc := peerConf{ip: p.IP, session: p.Session, routes: accepted[p.NodeKey]}
 		if pc.session == "" {
 			pc.session = e.peers[p.NodeKey].session
 		}
@@ -507,12 +536,15 @@ func (e *engine) apply(nm *protocol.NetMap) error {
 		}
 	}
 	for k, pc := range want {
-		if old, ok := e.peers[k]; ok && old.ip == pc.ip {
+		if old, ok := e.peers[k]; ok && old.ip == pc.ip && slices.Equal(old.routes, pc.routes) {
 			continue
 		}
 		// endpoint 填对端公钥，由 relayBind 解析为"经中继发往该设备"。
 		fmt.Fprintf(&b, "public_key=%s\nendpoint=%s\nreplace_allowed_ips=true\nallowed_ip=%s/32\n",
 			k.Hex(), k.Hex(), pc.ip)
+		for _, r := range pc.routes {
+			fmt.Fprintf(&b, "allowed_ip=%s\n", r)
+		}
 	}
 	if b.Len() > 0 {
 		if err := e.wg.IpcSet(b.String()); err != nil {
@@ -520,6 +552,10 @@ func (e *engine) apply(nm *protocol.NetMap) error {
 		}
 	}
 	e.peers = want
+	e.lastNM = nm
+	e.routeNotes = notes
+	e.sub.setPrefixes(nm.Self.Routes, nm.Self.IP)
+	e.syncOSRoutes(accepted)
 	e.ms.SetPeers(nm.Peers)
 	e.dns.update(nm)
 	e.setNetMap(nm)

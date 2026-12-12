@@ -15,10 +15,11 @@ import (
 	"errors"
 	"flag"
 	"fmt"
-	"github.com/5ibug/meshnet/internal/update"
 	"log"
+	"net/netip"
 	"os"
 	"os/signal"
+	"slices"
 	"strconv"
 	"strings"
 	"syscall"
@@ -28,7 +29,9 @@ import (
 	"golang.org/x/term"
 
 	"github.com/5ibug/meshnet/internal/client"
+	"github.com/5ibug/meshnet/internal/protocol"
 	"github.com/5ibug/meshnet/internal/tui"
+	"github.com/5ibug/meshnet/internal/update"
 )
 
 // version 由 build.sh 通过 -ldflags "-X main.version=..." 写入。
@@ -54,6 +57,10 @@ func usage() {
         终端界面：查看设备与连接方式，登录、连接、断开（不需要管理员权限）
   meshnet status [--json]
         查看同账号下的所有设备，以及到每台设备是直连还是经中继
+  meshnet set [--advertise-routes 网段,...] [--accept-routes=true|false]
+        子网路由：让本机为其他设备转发所在局域网（如 192.168.1.0/24），
+        申请后需要在 <服务器地址>/user/ 批准；--advertise-routes= 留空表示不再转发。
+        --accept-routes=false 表示本机不使用其他设备转发的网段
   meshnet down
         断开连接（后台服务不再自动连接，直到 meshnet up）
   meshnet logout
@@ -93,6 +100,8 @@ func main() {
 		err = tui.Run(tui.Options{Local: &client.LocalClient{}, OpenBrowser: openBrowser, Version: version})
 	case "down":
 		err = cmdDown(ctx, os.Args[2:])
+	case "set":
+		err = cmdSet(ctx, os.Args[2:])
 	case "logout":
 		err = cmdLogout(ctx, os.Args[2:])
 	case "version", "--version", "-version":
@@ -153,6 +162,11 @@ func cmdUp(ctx context.Context, args []string) error {
 	fs.BoolVar(&o.Verbose, "v", false, "输出 WireGuard 详细日志")
 	fs.BoolVar(&o.DisableMagicDNS, "no-dns", false, "不修改系统 DNS（不能用 设备名.mesh 访问）")
 	service := fs.Bool("service", false, "以系统服务方式运行（由 meshnet install 设置，不交互）")
+	var advertise *string
+	fs.Func("advertise-routes", "为其他设备转发的局域网网段，逗号分隔（同 meshnet set --advertise-routes）", func(v string) error {
+		advertise = &v
+		return nil
+	})
 	fs.Parse(args)
 	o.Version = version
 	o.LocalAPI = client.DefaultLocalAPI()
@@ -173,6 +187,11 @@ func cmdUp(ctx context.Context, args []string) error {
 			}
 		} else if st.State == "needs_login" || (o.ServerURL != "" && strings.TrimRight(o.ServerURL, "/") != st.Server) {
 			if err := daemonLogin(ctx, lc, o.ServerURL, *noBrowser); err != nil {
+				return err
+			}
+		}
+		if advertise != nil {
+			if err := setPrefs(ctx, o.StatePath, advertise, nil); err != nil {
 				return err
 			}
 		}
@@ -197,8 +216,18 @@ func cmdUp(ctx context.Context, args []string) error {
 	}
 	st.Disconnected = false
 	recordOperator(st, 0)
+	if advertise != nil {
+		routes, err := protocol.ParseRoutes(*advertise, netip.Prefix{})
+		if err != nil {
+			return err
+		}
+		st.AdvertiseRoutes = routes
+	}
 	if err := st.Save(o.StatePath); err != nil {
 		return err
+	}
+	if len(st.AdvertiseRoutes) > 0 {
+		log.Printf("子网路由：申请转发 %s，请在 %s/user/ 批准", protocol.FormatRoutes(st.AdvertiseRoutes), st.Server)
 	}
 	return client.NewBackend(o).Run(ctx)
 }
@@ -273,6 +302,101 @@ func waitRunning(ctx context.Context, lc *client.LocalClient) error {
 		return errors.New("连接失败: " + st.Error)
 	}
 	return errors.New("后台服务 30 秒内没有连上，稍后用 meshnet status 查看")
+}
+
+// cmdSet 修改子网路由设置：客户端在运行时经本地接口立即生效，否则直接修改状态文件。
+func cmdSet(ctx context.Context, args []string) error {
+	fs := flag.NewFlagSet("set", flag.ExitOnError)
+	statePath := fs.String("state", client.DefaultStatePath(), "状态文件路径")
+	var advertise *string
+	var accept *bool
+	fs.Func("advertise-routes", "为其他设备转发的局域网网段，逗号分隔，如 192.168.1.0/24；留空表示不再转发", func(v string) error {
+		advertise = &v
+		return nil
+	})
+	fs.Func("accept-routes", "是否使用其他设备转发的网段（true / false，默认 true）", func(v string) error {
+		b, err := strconv.ParseBool(v)
+		if err != nil {
+			return errors.New("应为 true 或 false")
+		}
+		accept = &b
+		return nil
+	})
+	fs.Parse(args)
+	if advertise == nil && accept == nil {
+		fs.Usage()
+		return errors.New("没有要修改的设置")
+	}
+	return setPrefs(ctx, *statePath, advertise, accept)
+}
+
+func setPrefs(ctx context.Context, statePath string, advertise *string, accept *bool) error {
+	var p client.Prefs
+	if advertise != nil {
+		routes, err := protocol.ParseRoutes(*advertise, netip.Prefix{})
+		if err != nil {
+			return err
+		}
+		p.AdvertiseRoutes = &routes
+	}
+	p.AcceptRoutes = accept
+
+	var server string
+	var routes, approved []netip.Prefix
+	st, err := (&client.LocalClient{}).SetPrefs(ctx, p)
+	switch {
+	case err == nil:
+		server, routes, approved = st.Server, st.AdvertiseRoutes, st.Self.Routes
+	case errors.Is(err, client.ErrNotRunning):
+		// 客户端没有运行：直接修改状态文件，下次连接时生效
+		if !isAdmin() {
+			return fmt.Errorf("客户端没有运行，需要直接修改状态文件，%s", adminHint)
+		}
+		s, err := client.LoadState(statePath)
+		if err != nil {
+			return err
+		}
+		if p.AdvertiseRoutes != nil {
+			s.AdvertiseRoutes = *p.AdvertiseRoutes
+		}
+		if accept != nil {
+			s.NoAcceptRoutes = !*accept
+		}
+		if err := s.Save(statePath); err != nil {
+			return err
+		}
+		server, routes = s.Server, s.AdvertiseRoutes
+		fmt.Println("客户端没有运行，设置已保存，下次连接时生效。")
+	default:
+		return err
+	}
+	if accept != nil {
+		if *accept {
+			fmt.Println("本机会使用其他设备转发的网段。")
+		} else {
+			fmt.Println("本机不再使用其他设备转发的网段。")
+		}
+	}
+	if advertise != nil {
+		if len(routes) == 0 {
+			fmt.Println("本机不再为其他设备转发局域网。")
+			return nil
+		}
+		var pending []netip.Prefix
+		for _, r := range routes {
+			if !slices.Contains(approved, r) {
+				pending = append(pending, r)
+			}
+		}
+		fmt.Printf("已申请转发 %s。\n", protocol.FormatRoutes(routes))
+		if len(pending) > 0 {
+			if server == "" {
+				server = client.DefaultServer
+			}
+			fmt.Printf("还需要在 %s/user/ 的设备列表中批准 %s 后才会生效。\n", server, protocol.FormatRoutes(pending))
+		}
+	}
+	return nil
 }
 
 func cmdDown(ctx context.Context, args []string) error {
@@ -455,6 +579,30 @@ func printStatus(s *client.Status) {
 		}
 		fmt.Printf("P2P    UDP %d，NAT：%s，IPv6：%s%s\n", s.ListenPort, natName(s.NAT), v6, pm)
 	}
+	if len(s.AdvertiseRoutes) > 0 {
+		var on, pending []netip.Prefix
+		for _, r := range s.AdvertiseRoutes {
+			if slices.Contains(s.Self.Routes, r) {
+				on = append(on, r)
+			} else {
+				pending = append(pending, r)
+			}
+		}
+		line := "转发   "
+		if len(on) > 0 {
+			line += "为其他设备转发 " + protocol.FormatRoutes(on)
+		}
+		if len(pending) > 0 {
+			if len(on) > 0 {
+				line += "；"
+			}
+			line += protocol.FormatRoutes(pending) + " 等待在 " + s.Server + "/user/ 批准"
+		}
+		fmt.Println(line)
+	}
+	if !s.AcceptRoutes {
+		fmt.Println("路由   不使用其他设备转发的网段（meshnet set --accept-routes=true 开启）")
+	}
 	if len(s.Peers) == 0 {
 		fmt.Println("\n同账号下还没有其他设备。")
 		return
@@ -488,6 +636,15 @@ func printStatus(s *client.Status) {
 		fmt.Fprintf(tw, "%s\t%v\t%s\t%s\t%s\t%s\n", p.Name, p.IP, p.DNSName, osName(p.OS), conn, traffic)
 	}
 	tw.Flush()
+	for _, p := range s.Peers {
+		for _, r := range p.Routes {
+			if r.Active {
+				fmt.Printf("经 %s 访问局域网 %v\n", p.Name, r.Prefix)
+			} else {
+				fmt.Printf("%s 转发 %v（未使用：%s）\n", p.Name, r.Prefix, r.Note)
+			}
+		}
+	}
 }
 
 func natName(s string) string {

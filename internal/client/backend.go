@@ -8,14 +8,17 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"github.com/5ibug/meshnet/internal/update"
 	"net"
 	"net/http"
+	"net/netip"
 	"os"
 	"path/filepath"
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/5ibug/meshnet/internal/protocol"
+	"github.com/5ibug/meshnet/internal/update"
 )
 
 // Backend 是常驻的客户端：维护连接（断线重连）、提供本地接口，
@@ -236,6 +239,55 @@ func (b *Backend) Up() error {
 	return nil
 }
 
+// Prefs 是可以在运行中修改的设置（子网路由）。字段为 nil 表示不修改。
+type Prefs struct {
+	AdvertiseRoutes *[]netip.Prefix `json:"advertise_routes,omitempty"`
+	AcceptRoutes    *bool           `json:"accept_routes,omitempty"`
+}
+
+// SetPrefs 修改设置：保存到状态文件，正在连接时立即生效。
+func (b *Backend) SetPrefs(p Prefs) error {
+	st, err := LoadState(b.o.StatePath)
+	if err != nil {
+		return err
+	}
+	if p.AdvertiseRoutes != nil {
+		mesh := netip.Prefix{}
+		b.mu.Lock()
+		if b.eng != nil {
+			if nm := b.eng.netMap(); nm != nil {
+				mesh = nm.Prefix
+			}
+		}
+		b.mu.Unlock()
+		routes, err := protocol.NormalizeRoutes(*p.AdvertiseRoutes, mesh)
+		if err != nil {
+			return err
+		}
+		st.AdvertiseRoutes = routes
+	}
+	if p.AcceptRoutes != nil {
+		st.NoAcceptRoutes = !*p.AcceptRoutes
+	}
+	if err := st.Save(b.o.StatePath); err != nil {
+		return err
+	}
+	b.mu.Lock()
+	eng := b.eng
+	b.mu.Unlock()
+	if eng != nil {
+		eng.setPrefs(st.AdvertiseRoutes, !st.NoAcceptRoutes)
+	}
+	if p.AdvertiseRoutes != nil {
+		if len(st.AdvertiseRoutes) > 0 {
+			b.logf("子网路由：申请转发 %s（需要在网页上批准）", protocol.FormatRoutes(st.AdvertiseRoutes))
+		} else {
+			b.logf("子网路由：不再申请转发")
+		}
+	}
+	return nil
+}
+
 // Down 断开连接，并记住"已断开"，重启后也不自动连接。
 func (b *Backend) Down() error {
 	st, err := LoadState(b.o.StatePath)
@@ -412,6 +464,18 @@ func (b *Backend) serve(ctx context.Context, addr string) error {
 			return
 		}
 		w.WriteHeader(http.StatusNoContent)
+	}))
+	mux.HandleFunc("POST /prefs", b.control(func(w http.ResponseWriter, r *http.Request) {
+		var p Prefs
+		if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<16)).Decode(&p); err != nil {
+			writeLocal(w, http.StatusBadRequest, map[string]string{"error": "请求格式错误"})
+			return
+		}
+		if err := b.SetPrefs(p); err != nil {
+			writeLocal(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+			return
+		}
+		writeLocal(w, http.StatusOK, b.Status())
 	}))
 	mux.HandleFunc("POST /logout", b.control(func(w http.ResponseWriter, r *http.Request) {
 		if err := b.Logout(r.Context()); err != nil {

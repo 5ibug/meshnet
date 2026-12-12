@@ -50,3 +50,19 @@ func createOSTUN(self netip.Addr, prefix netip.Prefix, mtu int) (tun.Device, err
 	}
 	return dev, nil
 }
+
+// addOSRoute / delOSRoute 添加、删除经虚拟网卡的路由（子网路由）。store=active：重启后不保留，由客户端重新添加。
+func addOSRoute(tunName string, p netip.Prefix) error {
+	return runNetsh("interface", "ipv4", "add", "route", "prefix="+p.String(), "interface="+tunName, "store=active")
+}
+
+func delOSRoute(tunName string, p netip.Prefix) error {
+	return runNetsh("interface", "ipv4", "delete", "route", "prefix="+p.String(), "interface="+tunName, "store=active")
+}
+
+func runNetsh(args ...string) error {
+	if out, err := exec.Command("netsh", args...).CombinedOutput(); err != nil {
+		return fmt.Errorf("netsh %v: %v: %s", args, err, out)
+	}
+	return nil
+}

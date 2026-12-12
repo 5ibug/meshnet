@@ -6,12 +6,12 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"github.com/5ibug/meshnet/internal/update"
 	"io"
 	"net"
 	"net/http"
 	"net/netip"
 	"runtime"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -20,6 +20,7 @@ import (
 
 	"github.com/5ibug/meshnet/internal/key"
 	"github.com/5ibug/meshnet/internal/protocol"
+	"github.com/5ibug/meshnet/internal/update"
 )
 
 // 本地接口：客户端运行时在本机提供只读的状态查询，供 meshnet status、以后的 TUI / GUI 使用。
@@ -65,6 +66,16 @@ type Status struct {
 	Peers          []PeerInfo    `json:"peers"`
 	// Update 是服务端发布的、比本机更新的版本（没有时为空）。
 	Update *update.Info `json:"update,omitempty"`
+	// 子网路由：本机申请转发的网段（已批准的在 Self.Routes 中）、是否使用其他设备转发的网段
+	AdvertiseRoutes []netip.Prefix `json:"advertise_routes"`
+	AcceptRoutes    bool           `json:"accept_routes"`
+}
+
+// RouteInfo 是对端转发的一个网段，以及本机是否在使用它。
+type RouteInfo struct {
+	Prefix netip.Prefix `json:"prefix"`
+	Active bool         `json:"active"`
+	Note   string       `json:"note,omitempty"` // 没有使用的原因
 }
 
 // PeerInfo 是一台对端设备的信息与连接状态。
@@ -85,6 +96,8 @@ type PeerInfo struct {
 	RxBytes       uint64    `json:"rx_bytes"`
 	TxBytes       uint64    `json:"tx_bytes"`
 	LastHandshake time.Time `json:"last_handshake,omitempty"`
+	// Routes 是该设备转发的局域网网段（子网路由）
+	Routes []RouteInfo `json:"routes,omitempty"`
 }
 
 // statusSource 由运行中的引擎提供，用来生成 Status。
@@ -110,6 +123,17 @@ func (e *engine) Status() *Status {
 	e.status.mu.Unlock()
 
 	out.Server, out.User = st.Server, st.User
+	out.AdvertiseRoutes, out.AcceptRoutes = e.advertised(), e.acceptingRoutes()
+	if out.AdvertiseRoutes == nil {
+		out.AdvertiseRoutes = []netip.Prefix{}
+	}
+	e.applyMu.Lock()
+	active := map[key.Public][]netip.Prefix{}
+	for k, pc := range e.peers {
+		active[k] = pc.routes
+	}
+	notes := e.routeNotes
+	e.applyMu.Unlock()
 	out.RelayConnected = e.rc.Connected()
 	out.NAT = e.ms.NAT()
 	out.IPv6 = e.ms.IPv6()
@@ -147,6 +171,13 @@ func (e *engine) Status() *Status {
 		}
 		if ws, ok := wgStats[p.NodeKey.Hex()]; ok {
 			pi.RxBytes, pi.TxBytes, pi.LastHandshake = ws.rx, ws.tx, ws.handshake
+		}
+		for _, r := range p.Routes {
+			ri := RouteInfo{Prefix: r, Active: slices.Contains(active[p.NodeKey], r)}
+			if !ri.Active {
+				ri.Note = notes[r]
+			}
+			pi.Routes = append(pi.Routes, ri)
 		}
 		out.Peers = append(out.Peers, pi)
 	}
@@ -272,6 +303,15 @@ func (c *LocalClient) Up(ctx context.Context) error { return c.do(ctx, "POST", "
 // Down 断开连接，之后不自动重连，直到再次 Up。
 func (c *LocalClient) Down(ctx context.Context) error { return c.do(ctx, "POST", "/down", nil, nil) }
 
+// SetPrefs 修改设置（子网路由），返回修改后的状态。
+func (c *LocalClient) SetPrefs(ctx context.Context, p Prefs) (*Status, error) {
+	var st Status
+	if err := c.do(ctx, "POST", "/prefs", p, &st); err != nil {
+		return nil, err
+	}
+	return &st, nil
+}
+
 // Logout 注销本设备。
 func (c *LocalClient) Logout(ctx context.Context) error {
 	return c.do(ctx, "POST", "/logout", nil, nil)
@@ -290,4 +330,11 @@ func (c *LocalClient) Login(ctx context.Context, server string) (*AuthPrompt, er
 // GetStatus 通过本地接口查询客户端状态（addr 为空时用默认地址）。
 func GetStatus(ctx context.Context, addr string) (*Status, error) {
 	return (&LocalClient{Addr: addr}).Status(ctx)
+}
+
+// netMap 返回最近一次的网络地图（还没有时为 nil）。
+func (e *engine) netMap() *protocol.NetMap {
+	e.status.mu.Lock()
+	defer e.status.mu.Unlock()
+	return e.status.nm
 }
