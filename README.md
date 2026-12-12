@@ -190,4 +190,6 @@ go test -race ./...
 
 ## 许可证
 
-[GNU General Public License v3.0](LICENSE)。依赖的第三方库（wireguard-go、Wails、Bubble Tea、golang.org/x 等）使用各自的 MIT / BSD / Apache-2.0 许可证；Windows 安装包附带的 `wintun.dll` 来自 [wintun.net](https://www.wintun.net)，按其预编译版本许可证原样分发。
+[GNU General Public License v3.0](LICENSE)，并附加一条针对 Wintun 的例外（[LICENSE-EXCEPTION](LICENSE-EXCEPTION)）：允许与 Wintun 链接或组合后的作品一起分发。
+
+依赖的第三方库（wireguard-go、Wails、Bubble Tea、golang.org/x 等）使用各自的 MIT / BSD / Apache-2.0 许可证；Windows 安装包附带的 `wintun.dll` 来自 [wintun.net](https://www.wintun.net)，按其预编译版本许可证原样分发。

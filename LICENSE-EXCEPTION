@@ -1,0 +1,20 @@
+Additional permission under GNU GPL version 3 section 7
+
+If you modify this Program, or any covered work, by linking or combining
+it with Wintun (https://www.wintun.net), or a modified version of that
+library, containing parts covered by the terms of the Wintun Prebuilt
+Binaries License, the licensors of this Program grant you additional
+permission to convey the resulting work.
+
+This additional permission applies only to Wintun. It does not change the
+terms of the GNU General Public License version 3 (see LICENSE) for any
+other part of the covered work.
+
+---
+
+依据 GNU GPL 第 3 版第 7 条的附加许可（中文说明，以上方英文为准）：
+
+如果你修改本程序或任何受本许可证约束的作品，使其与 Wintun（或其修改版本）
+链接或组合，而其中包含受《Wintun 预编译二进制许可证》约束的部分，本程序的
+许可方授予你分发所得作品的附加许可。该附加许可仅适用于 Wintun，不改变本作品
+其他部分适用的 GPL-3.0 条款。
