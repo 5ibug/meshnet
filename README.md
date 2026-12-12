@@ -103,7 +103,7 @@ sudo MESH_ADMIN=你的用户名 bash install-server.sh --cdn mesh.example.com 80
 | `-domain` | 空 | 服务器域名；设置后监听 443（HTTPS）和 80，自动申请证书 |
 | `-listen` | `:8080` | 未设置 `-domain` 时的 HTTP 监听地址 |
 | `-public-url` | 空 | 对外访问地址（如 `https://mesh.example.com`），经 CDN 以 HTTP 回源时设置 |
-| `-data` | `meshcontrol.json` | 账号与设备数据文件 |
+| `-data` | `meshcontrol.db` | SQLite 数据库（账号、设备、版本）；旧版 `.json` 数据文件首次启动时自动导入 |
 | `-release-dir` | 数据文件目录下的 `releases/` | 管理后台上传的安装包保存位置 |
 | `-prefix` | `10.88.0.0/16` | 虚拟网段 |
 | `-signup` | `true` | 是否允许在网页上注册账号（初始值，之后以管理后台的设置为准） |
@@ -184,7 +184,7 @@ go test -race ./...
 
 - 双方都是对称型 NAT 且路由器都不支持端口映射时无法直连，只能走中继。
 - 只支持 IPv4 虚拟地址。
-- 服务端数据保存在 JSON 文件中，单实例运行。
+- 服务端数据保存在单个 SQLite 文件中，只能单实例运行。
 - 没有 Linux 桌面客户端；macOS / Windows 安装包没有代码签名。
 - 更新提示只负责下载，不会自动替换安装。
 

@@ -1,5 +1,5 @@
 // Package control 实现控制面：账号、设备注册、虚拟 IP 分配、网络地图下发。
-// 原型阶段数据保存在内存 + 一个 JSON 文件中。
+// 运行时数据保存在内存中，修改后写入 SQLite 数据库（见 store.go）。
 package control
 
 import (
@@ -7,13 +7,10 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"log"
 	"net/http"
 	"net/netip"
-	"os"
-	"path/filepath"
 	"sort"
 	"strconv"
 	"strings"
@@ -29,7 +26,8 @@ import (
 )
 
 type Options struct {
-	// DataPath 为空时不持久化（用于测试）。
+	// DataPath 是 SQLite 数据库文件路径；为空时不持久化（用于测试）。
+	// 兼容旧版本：以 .json 结尾时使用同目录下同名的 .db 文件；数据库为空且旧 JSON 文件存在时自动导入。
 	DataPath string
 	// Prefix 是虚拟网段，每个账号是独立网络。
 	Prefix netip.Prefix
@@ -64,6 +62,9 @@ type deviceRec struct {
 	TokenHash string     `json:"token_hash"`
 	Created   time.Time  `json:"created"`
 	LastSeen  time.Time  `json:"last_seen"`
+	// Routes 是设备申请转发的局域网网段（子网路由），ApprovedRoutes 是账号主人已批准的部分。
+	Routes         []netip.Prefix `json:"routes,omitempty"`
+	ApprovedRoutes []netip.Prefix `json:"approved_routes,omitempty"`
 }
 
 type persisted struct {
@@ -91,6 +92,7 @@ const maxEvents = 200
 type Server struct {
 	opts  Options
 	logf  func(string, ...any)
+	db    *store // 为 nil 时不持久化
 	relay *relay.Server
 	mux   *http.ServeMux
 
@@ -614,17 +616,45 @@ func (s *Server) load() error {
 	if s.opts.DataPath == "" {
 		return nil
 	}
-	b, err := os.ReadFile(s.opts.DataPath)
-	if errors.Is(err, os.ErrNotExist) {
-		return nil
-	}
+	path := dbPath(s.opts.DataPath)
+	st, err := openStore(path)
 	if err != nil {
 		return err
 	}
-	var p persisted
-	if err := json.Unmarshal(b, &p); err != nil {
-		return fmt.Errorf("解析数据文件失败: %w", err)
+	s.db = st
+	empty, err := st.isEmpty()
+	if err != nil {
+		return err
 	}
+	var p *persisted
+	if empty {
+		// 首次使用数据库：导入旧版本的 JSON 数据文件（保留原文件，方便回退到旧版本）
+		legacy := legacyJSONPath(s.opts.DataPath)
+		if p, err = readLegacyJSON(legacy); err != nil {
+			return err
+		}
+		if p != nil {
+			s.apply(p)
+			s.mu.Lock()
+			err := s.saveErrLocked()
+			s.mu.Unlock()
+			if err != nil {
+				return fmt.Errorf("导入旧数据文件失败: %w", err)
+			}
+			s.logf("已从 %s 导入 %d 个账号、%d 台设备、%d 个版本到 %s", legacy, len(p.Users), len(p.Devices), len(p.Releases), path)
+			return nil
+		}
+	}
+	if p, err = st.load(); err != nil {
+		return fmt.Errorf("读取数据库 %s 失败: %w", path, err)
+	}
+	s.apply(p)
+	s.logf("已加载 %d 个账号、%d 台设备（%s）", len(p.Users), len(p.Devices), path)
+	return nil
+}
+
+// apply 把读到的数据放入内存。
+func (s *Server) apply(p *persisted) {
 	for _, u := range p.Users {
 		s.users[u.Name] = u
 	}
@@ -643,16 +673,21 @@ func (s *Server) load() error {
 			s.byToken[d.TokenHash] = d
 		}
 	}
-	s.logf("已加载 %d 个账号、%d 台设备", len(p.Users), len(p.Devices))
-	return nil
 }
 
+// saveLocked 把内存中的数据写入数据库（只写变化的行）。失败只记日志，下次保存时会重试。
 func (s *Server) saveLocked() {
-	if s.opts.DataPath == "" {
-		return
+	if err := s.saveErrLocked(); err != nil {
+		s.logf("保存失败: %v", err)
+	}
+}
+
+func (s *Server) saveErrLocked() error {
+	if s.db == nil {
+		return nil
 	}
 	allow := s.allowSignup
-	p := persisted{Settings: &settings{AllowSignup: &allow}}
+	p := &persisted{Settings: &settings{AllowSignup: &allow}}
 	for _, u := range s.users {
 		p.Users = append(p.Users, u)
 	}
@@ -660,21 +695,19 @@ func (s *Server) saveLocked() {
 		p.Devices = append(p.Devices, d)
 	}
 	p.Releases = s.sortedReleasesLocked(false)
-	b, err := json.MarshalIndent(p, "", "  ")
-	if err != nil {
-		s.logf("保存失败: %v", err)
-		return
+	return s.db.save(p)
+}
+
+// Close 关闭数据库。
+func (s *Server) Close() error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.db == nil {
+		return nil
 	}
-	tmp := s.opts.DataPath + ".tmp"
-	if err := os.MkdirAll(filepath.Dir(s.opts.DataPath), 0o700); err == nil {
-		err = os.WriteFile(tmp, b, 0o600)
-		if err == nil {
-			err = os.Rename(tmp, s.opts.DataPath)
-		}
-		if err != nil {
-			s.logf("保存失败: %v", err)
-		}
-	}
+	err := s.db.Close()
+	s.db = nil
+	return err
 }
 
 // ---------- 客户端状态上报 ----------

@@ -2,7 +2,7 @@
 //
 // 正式部署（自动申请 Let's Encrypt 证书，需要域名已解析到本机，且 80/443 端口可访问）：
 //
-//	meshcontrol -domain mesh.example.com -data /var/lib/meshcontrol/data.json
+//	meshcontrol -domain mesh.example.com -data /var/lib/meshcontrol/data.db
 //
 // 本地 / 局域网测试（HTTP，明文）：
 //
@@ -15,7 +15,10 @@ import (
 	"log"
 	"net/http"
 	"net/netip"
+	"os"
+	"os/signal"
 	"strings"
+	"syscall"
 	"time"
 
 	"golang.org/x/crypto/acme/autocert"
@@ -28,7 +31,7 @@ func main() {
 	domain := flag.String("domain", "", "服务器域名；设置后在 443 端口启用 HTTPS 并自动申请证书")
 	certDir := flag.String("cert-dir", "/var/lib/meshcontrol/certs", "自动申请的证书缓存目录")
 	email := flag.String("acme-email", "", "证书到期提醒邮箱（可选）")
-	data := flag.String("data", "meshcontrol.json", "数据文件路径（账号与设备）")
+	data := flag.String("data", "meshcontrol.db", "SQLite 数据库路径（账号、设备、版本）；旧版的 .json 数据文件会在首次启动时自动导入")
 	prefix := flag.String("prefix", "10.88.0.0/16", "虚拟网段")
 	signup := flag.Bool("signup", true, "是否允许在网页 /user/ 上注册账号的初始值（之后以管理后台中的设置为准）")
 	admins := flag.String("admin", "", "管理员账号，多个用逗号分隔；可登录 /admin/ 管理后台")
@@ -52,6 +55,16 @@ func main() {
 	if err != nil {
 		log.Fatal(err)
 	}
+	// 退出时关闭数据库：把 WAL 中的内容合并回 data.db，单独备份这一个文件也是完整的
+	go func() {
+		sig := make(chan os.Signal, 1)
+		signal.Notify(sig, os.Interrupt, syscall.SIGTERM)
+		<-sig
+		if err := srv.Close(); err != nil {
+			log.Printf("关闭数据库失败: %v", err)
+		}
+		os.Exit(0)
+	}()
 	newServer := func(addr string, h http.Handler) *http.Server {
 		return &http.Server{
 			Addr:              addr,
