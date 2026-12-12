@@ -9,7 +9,7 @@ import (
 	"testing"
 	"time"
 
-	"meshnet/internal/update"
+	"github.com/5ibug/meshnet/internal/update"
 )
 
 func TestBackendUpdateCheck(t *testing.T) {

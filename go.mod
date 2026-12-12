@@ -1,4 +1,4 @@
-module meshnet
+module github.com/5ibug/meshnet
 
 go 1.26.0
 

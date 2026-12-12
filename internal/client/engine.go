@@ -19,10 +19,10 @@ import (
 	"golang.zx2c4.com/wireguard/device"
 	"golang.zx2c4.com/wireguard/tun"
 
-	"meshnet/internal/key"
-	"meshnet/internal/magicsock"
-	"meshnet/internal/protocol"
-	"meshnet/internal/relay"
+	"github.com/5ibug/meshnet/internal/key"
+	"github.com/5ibug/meshnet/internal/magicsock"
+	"github.com/5ibug/meshnet/internal/protocol"
+	"github.com/5ibug/meshnet/internal/relay"
 )
 
 // DefaultServer 是未指定 --server 时使用的服务器（可在编译时用

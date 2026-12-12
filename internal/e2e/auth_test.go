@@ -14,8 +14,8 @@ import (
 	"testing"
 	"time"
 
-	"meshnet/internal/client"
-	"meshnet/internal/protocol"
+	"github.com/5ibug/meshnet/internal/client"
+	"github.com/5ibug/meshnet/internal/protocol"
 )
 
 // webUser 模拟用户在浏览器里登录用户面板。

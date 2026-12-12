@@ -11,8 +11,8 @@ import (
 
 	"golang.org/x/crypto/bcrypt"
 
-	"meshnet/internal/key"
-	"meshnet/internal/protocol"
+	"github.com/5ibug/meshnet/internal/key"
+	"github.com/5ibug/meshnet/internal/protocol"
 )
 
 // 用户面板：/user/ 提供网页，/user/api/ 提供接口。普通用户在这里注册、登录、管理自己的设备，

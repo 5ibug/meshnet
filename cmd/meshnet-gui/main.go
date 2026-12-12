@@ -22,7 +22,7 @@ import (
 	"github.com/wailsapp/wails/v3/pkg/application"
 	"github.com/wailsapp/wails/v3/pkg/events"
 
-	"meshnet/internal/client"
+	"github.com/5ibug/meshnet/internal/client"
 )
 
 var version = "dev"

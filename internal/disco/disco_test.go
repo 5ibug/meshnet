@@ -4,7 +4,7 @@ import (
 	"net/netip"
 	"testing"
 
-	"meshnet/internal/key"
+	"github.com/5ibug/meshnet/internal/key"
 )
 
 func TestSealOpen(t *testing.T) {

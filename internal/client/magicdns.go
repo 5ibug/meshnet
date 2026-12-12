@@ -8,7 +8,7 @@ import (
 
 	"golang.org/x/net/dns/dnsmessage"
 
-	"meshnet/internal/protocol"
+	"github.com/5ibug/meshnet/internal/protocol"
 )
 
 // MagicDNS：同账号的每台设备可以用"设备名.mesh"访问。

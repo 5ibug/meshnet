@@ -7,9 +7,9 @@ import (
 	"testing"
 	"time"
 
-	"meshnet/internal/client"
-	"meshnet/internal/protocol"
-	"meshnet/internal/update"
+	"github.com/5ibug/meshnet/internal/client"
+	"github.com/5ibug/meshnet/internal/protocol"
+	"github.com/5ibug/meshnet/internal/update"
 )
 
 func sample() *client.Status {

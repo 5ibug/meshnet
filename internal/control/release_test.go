@@ -11,7 +11,7 @@ import (
 	"strings"
 	"testing"
 
-	"meshnet/internal/update"
+	"github.com/5ibug/meshnet/internal/update"
 )
 
 func TestReleases(t *testing.T) {

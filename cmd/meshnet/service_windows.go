@@ -15,7 +15,7 @@ import (
 	"golang.org/x/sys/windows/svc"
 	"golang.org/x/sys/windows/svc/mgr"
 
-	"meshnet/internal/client"
+	"github.com/5ibug/meshnet/internal/client"
 )
 
 const (

@@ -15,7 +15,7 @@ import (
 	"strings"
 	"time"
 
-	"meshnet/internal/update"
+	"github.com/5ibug/meshnet/internal/update"
 )
 
 // 版本发布：管理员在后台创建版本、上传各平台安装包（或填写外部下载地址）、发布；

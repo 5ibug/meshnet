@@ -15,8 +15,8 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"github.com/5ibug/meshnet/internal/update"
 	"log"
-	"meshnet/internal/update"
 	"os"
 	"os/signal"
 	"strconv"
@@ -27,8 +27,8 @@ import (
 
 	"golang.org/x/term"
 
-	"meshnet/internal/client"
-	"meshnet/internal/tui"
+	"github.com/5ibug/meshnet/internal/client"
+	"github.com/5ibug/meshnet/internal/tui"
 )
 
 // version 由 build.sh 通过 -ldflags "-X main.version=..." 写入。

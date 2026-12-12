@@ -7,7 +7,7 @@ import (
 
 	"golang.org/x/net/dns/dnsmessage"
 
-	"meshnet/internal/protocol"
+	"github.com/5ibug/meshnet/internal/protocol"
 )
 
 func dnsQuery(t *testing.T, m *magicDNS, name string, typ dnsmessage.Type) (dnsmessage.RCode, []dnsmessage.Resource) {

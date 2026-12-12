@@ -26,11 +26,11 @@ import (
 	"golang.zx2c4.com/wireguard/tun"
 	"golang.zx2c4.com/wireguard/tun/netstack"
 
-	"meshnet/internal/client"
-	"meshnet/internal/control"
-	"meshnet/internal/key"
-	"meshnet/internal/magicsock"
-	"meshnet/internal/protocol"
+	"github.com/5ibug/meshnet/internal/client"
+	"github.com/5ibug/meshnet/internal/control"
+	"github.com/5ibug/meshnet/internal/key"
+	"github.com/5ibug/meshnet/internal/magicsock"
+	"github.com/5ibug/meshnet/internal/protocol"
 )
 
 type testNode struct {

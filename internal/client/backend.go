@@ -8,7 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"meshnet/internal/update"
+	"github.com/5ibug/meshnet/internal/update"
 	"net"
 	"net/http"
 	"os"

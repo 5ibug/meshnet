@@ -20,7 +20,7 @@ import (
 
 	"golang.org/x/crypto/acme/autocert"
 
-	"meshnet/internal/control"
+	"github.com/5ibug/meshnet/internal/control"
 )
 
 func main() {

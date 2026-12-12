@@ -11,8 +11,8 @@ import (
 	"sync"
 	"time"
 
-	"meshnet/internal/client"
-	"meshnet/internal/update"
+	"github.com/5ibug/meshnet/internal/client"
+	"github.com/5ibug/meshnet/internal/update"
 )
 
 // 更新检查：启动后不久检查一次，之后每 6 小时一次；发现新版本时打开窗口显示更新提示。

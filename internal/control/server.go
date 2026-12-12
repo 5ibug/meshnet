@@ -23,9 +23,9 @@ import (
 
 	"golang.org/x/crypto/bcrypt"
 
-	"meshnet/internal/key"
-	"meshnet/internal/protocol"
-	"meshnet/internal/relay"
+	"github.com/5ibug/meshnet/internal/key"
+	"github.com/5ibug/meshnet/internal/protocol"
+	"github.com/5ibug/meshnet/internal/relay"
 )
 
 type Options struct {

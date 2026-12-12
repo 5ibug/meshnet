@@ -6,8 +6,8 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"github.com/5ibug/meshnet/internal/update"
 	"io"
-	"meshnet/internal/update"
 	"net"
 	"net/http"
 	"net/netip"
@@ -18,8 +18,8 @@ import (
 	"sync"
 	"time"
 
-	"meshnet/internal/key"
-	"meshnet/internal/protocol"
+	"github.com/5ibug/meshnet/internal/key"
+	"github.com/5ibug/meshnet/internal/protocol"
 )
 
 // 本地接口：客户端运行时在本机提供只读的状态查询，供 meshnet status、以后的 TUI / GUI 使用。

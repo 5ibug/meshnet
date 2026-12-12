@@ -13,8 +13,8 @@ import (
 	"sync"
 	"time"
 
-	"meshnet/internal/key"
-	"meshnet/internal/protocol"
+	"github.com/5ibug/meshnet/internal/key"
+	"github.com/5ibug/meshnet/internal/protocol"
 )
 
 const (

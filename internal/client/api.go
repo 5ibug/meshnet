@@ -11,7 +11,7 @@ import (
 	"strconv"
 	"time"
 
-	"meshnet/internal/protocol"
+	"github.com/5ibug/meshnet/internal/protocol"
 )
 
 // ErrUnauthorized 表示设备令牌失效（被注销或服务器数据被清空），需要重新登录。

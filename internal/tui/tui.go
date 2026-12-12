@@ -13,7 +13,7 @@ import (
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"
 
-	"meshnet/internal/client"
+	"github.com/5ibug/meshnet/internal/client"
 )
 
 // Options 是终端界面的参数。

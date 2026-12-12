@@ -19,7 +19,7 @@ import (
 	"golang.org/x/crypto/chacha20poly1305"
 	"golang.org/x/crypto/curve25519"
 
-	"meshnet/internal/key"
+	"github.com/5ibug/meshnet/internal/key"
 )
 
 // Magic 是 disco 包的前缀。首字节 0xff 与 WireGuard（1..4）和 STUN（高两位为 0）都不冲突。

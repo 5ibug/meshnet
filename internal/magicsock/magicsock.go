@@ -24,12 +24,12 @@ import (
 
 	"golang.zx2c4.com/wireguard/conn"
 
-	"meshnet/internal/disco"
-	"meshnet/internal/key"
-	"meshnet/internal/portmap"
-	"meshnet/internal/protocol"
-	"meshnet/internal/relay"
-	"meshnet/internal/stun"
+	"github.com/5ibug/meshnet/internal/disco"
+	"github.com/5ibug/meshnet/internal/key"
+	"github.com/5ibug/meshnet/internal/portmap"
+	"github.com/5ibug/meshnet/internal/protocol"
+	"github.com/5ibug/meshnet/internal/relay"
+	"github.com/5ibug/meshnet/internal/stun"
 )
 
 // DefaultPort 是默认 UDP 端口；被占用时随机选择。

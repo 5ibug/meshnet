@@ -15,8 +15,8 @@ import (
 
 	"golang.org/x/crypto/bcrypt"
 
-	"meshnet/internal/key"
-	"meshnet/internal/protocol"
+	"github.com/5ibug/meshnet/internal/key"
+	"github.com/5ibug/meshnet/internal/protocol"
 )
 
 // 管理后台：/admin/ 提供网页，/admin/api/ 提供接口。

@@ -9,7 +9,7 @@ import (
 	"net/netip"
 	"time"
 
-	"meshnet/internal/key"
+	"github.com/5ibug/meshnet/internal/key"
 )
 
 // ---------- 控制面 HTTP API ----------

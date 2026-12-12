@@ -6,7 +6,7 @@ import (
 	"testing"
 	"time"
 
-	"meshnet/internal/key"
+	"github.com/5ibug/meshnet/internal/key"
 )
 
 func mustKey(t *testing.T) key.Public {

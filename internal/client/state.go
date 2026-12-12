@@ -6,7 +6,7 @@ import (
 	"os"
 	"path/filepath"
 
-	"meshnet/internal/key"
+	"github.com/5ibug/meshnet/internal/key"
 )
 
 // State 是客户端本地保存的状态。私钥保存在这里，文件权限 0600。
