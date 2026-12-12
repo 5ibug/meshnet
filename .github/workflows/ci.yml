@@ -17,8 +17,8 @@ jobs:
     name: 测试（Linux）
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
         with:
           go-version-file: go.mod
       # 桌面客户端在 Linux 上需要 webkit2gtk，不在这里编译；它在 macOS 任务里检查
@@ -37,8 +37,8 @@ jobs:
     name: 桌面客户端（macOS）
     runs-on: macos-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
         with:
           go-version-file: go.mod
       - run: go vet ./cmd/meshnet-gui
