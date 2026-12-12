@@ -1,0 +1,96 @@
+// meshcontrol 是 MeshNet 的服务端：控制面 + 中继，部署在一台有公网 IP 的服务器上。
+//
+// 正式部署（自动申请 Let's Encrypt 证书，需要域名已解析到本机，且 80/443 端口可访问）：
+//
+//	meshcontrol -domain mesh.example.com -data /var/lib/meshcontrol/data.json
+//
+// 本地 / 局域网测试（HTTP，明文）：
+//
+//	meshcontrol -listen :8080
+package main
+
+import (
+	"crypto/tls"
+	"flag"
+	"log"
+	"net/http"
+	"net/netip"
+	"strings"
+	"time"
+
+	"golang.org/x/crypto/acme/autocert"
+
+	"meshnet/internal/control"
+)
+
+func main() {
+	listen := flag.String("listen", ":8080", "HTTP 监听地址（未设置 -domain 时使用）")
+	domain := flag.String("domain", "", "服务器域名；设置后在 443 端口启用 HTTPS 并自动申请证书")
+	certDir := flag.String("cert-dir", "/var/lib/meshcontrol/certs", "自动申请的证书缓存目录")
+	email := flag.String("acme-email", "", "证书到期提醒邮箱（可选）")
+	data := flag.String("data", "meshcontrol.json", "数据文件路径（账号与设备）")
+	prefix := flag.String("prefix", "10.88.0.0/16", "虚拟网段")
+	signup := flag.Bool("signup", true, "是否允许在网页 /user/ 上注册账号的初始值（之后以管理后台中的设置为准）")
+	admins := flag.String("admin", "", "管理员账号，多个用逗号分隔；可登录 /admin/ 管理后台")
+	publicURL := flag.String("public-url", "", "用户访问本服务的地址，如 https://mesh.example.com（经 CDN 回源时设置；-domain 模式自动推断）")
+	cert := flag.String("tls-cert", "", "自备 TLS 证书文件（与 -domain 二选一）")
+	keyFile := flag.String("tls-key", "", "自备 TLS 私钥文件")
+	releaseDir := flag.String("release-dir", "", "管理后台上传的安装包保存目录（默认为数据文件所在目录下的 releases/）")
+	flag.Parse()
+
+	p, err := netip.ParsePrefix(*prefix)
+	if err != nil {
+		log.Fatalf("网段格式错误: %v", err)
+	}
+	var adminList []string
+	for _, a := range strings.Split(*admins, ",") {
+		if a = strings.TrimSpace(a); a != "" {
+			adminList = append(adminList, a)
+		}
+	}
+	srv, err := control.New(control.Options{DataPath: *data, Prefix: p, AllowSignup: *signup, Admins: adminList, PublicURL: *publicURL, ReleaseDir: *releaseDir})
+	if err != nil {
+		log.Fatal(err)
+	}
+	newServer := func(addr string, h http.Handler) *http.Server {
+		return &http.Server{
+			Addr:              addr,
+			Handler:           h,
+			ReadHeaderTimeout: 10 * time.Second,
+			// 中继连接会被接管（Hijack），只能走 HTTP/1.1；禁用 HTTP/2
+			TLSNextProto: map[string]func(*http.Server, *tls.Conn, http.Handler){},
+		}
+	}
+
+	switch {
+	case *domain != "":
+		m := &autocert.Manager{
+			Prompt:     autocert.AcceptTOS,
+			HostPolicy: autocert.HostWhitelist(*domain),
+			Cache:      autocert.DirCache(*certDir),
+			Email:      *email,
+		}
+		// 80 端口：响应证书验证请求，其他请求重定向到 HTTPS
+		go func() {
+			hs := newServer(":80", m.HTTPHandler(nil))
+			log.Printf("HTTP :80 用于证书验证与跳转")
+			if err := hs.ListenAndServe(); err != nil {
+				log.Printf("警告: 80 端口监听失败（证书仍可通过 443 端口验证）: %v", err)
+			}
+		}()
+		hs := newServer(":443", srv)
+		tc := m.TLSConfig()
+		tc.NextProtos = []string{"http/1.1", "acme-tls/1"}
+		hs.TLSConfig = tc
+		log.Printf("MeshNet 控制面启动: https://%s（网段 %v，网页注册初始值=%v）", *domain, p, *signup)
+		log.Fatal(hs.ListenAndServeTLS("", ""))
+	case *cert != "":
+		hs := newServer(*listen, srv)
+		log.Printf("MeshNet 控制面启动: HTTPS %s（网段 %v，网页注册初始值=%v）", *listen, p, *signup)
+		log.Fatal(hs.ListenAndServeTLS(*cert, *keyFile))
+	default:
+		hs := newServer(*listen, srv)
+		log.Printf("MeshNet 控制面启动: HTTP %s（网段 %v，网页注册初始值=%v）——明文传输，仅用于测试", *listen, p, *signup)
+		log.Fatal(hs.ListenAndServe())
+	}
+}

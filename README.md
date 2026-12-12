@@ -1,0 +1,189 @@
+# MeshNet
+
+把分散在各处的电脑连成一个私有局域网。同一个账号下的设备会自动组网，每台设备有固定的虚拟 IP（`10.88.x.x`）和名字（`设备名.mesh`），远程桌面、SSH、文件共享等任何程序都能直接用。
+
+- **能直连就直连**：UDP 打洞 + 路由器端口映射（UPnP / NAT-PMP / PCP），同一内网的设备直接走内网
+- **连不上自动中继**：打洞失败时经服务器中继，切换过程中连接不断
+- **全程加密**：基于 WireGuard，中继服务器看不到数据内容
+- **MagicDNS**：用 `nas.mesh`、`office-pc.mesh` 访问其他设备
+- **开着代理也能用**：Clash 等代理开启 TUN 模式时，P2P 流量自动绕过代理
+- **休眠、换网自动恢复**：检测到休眠唤醒或网络变化后立即重新连接
+- **桌面客户端**（macOS / Windows）、**终端界面**和**命令行**（macOS / Windows / Linux）
+- **自动检查更新**：服务端发布新版本后，客户端弹出更新提示
+
+```
+ office-pc (10.88.0.2)                                  macmini (10.88.0.1)
+ ┌──────────────┐ ◀──────── WireGuard 直连（P2P）────────▶ ┌──────────────┐
+ │ meshnet      │                                          │ meshnet      │
+ └──────┬───────┘                                          └──────┬───────┘
+        │        ┌────────────────────────────────────┐           │
+        └──────▶ │ meshcontrol：账号、设备、分配地址、   │ ◀─────────┘
+                 │ 下发网络信息、打洞协调、中继兜底       │
+                 └────────────────────────────────────┘
+```
+
+## 下载
+
+- 默认服务器 [mesh.5ibug.net](https://mesh.5ibug.net) 的首页提供各平台安装包，注册账号也在那里。
+- 也可以在本仓库的 Releases 页面下载，或者[自己部署服务端](#自建服务端)。
+
+| 安装包 | 内容 |
+|---|---|
+| `MeshNet-macos.zip` | macOS 桌面客户端 `MeshNet.app`（Intel 与 Apple 芯片通用，内含命令行 `meshnet`） |
+| `meshnet-windows-amd64.zip` / `-arm64.zip` | Windows 桌面客户端 `meshnet-gui.exe`、命令行 `meshnet.exe`、`wintun.dll` |
+| `meshnet-linux-amd64.tar.gz` / `-arm64.tar.gz` | Linux 命令行（含终端界面） |
+| `meshnet-server.tar.gz` | 服务端 `meshcontrol`（Linux amd64 / arm64）和一键安装脚本 |
+
+macOS 版没有经过 Apple 公证，第一次打开时需要右键 → 打开。Windows 桌面客户端需要 WebView2 运行时（Windows 10 / 11 一般已自带）。
+
+## 使用
+
+### 桌面客户端
+
+1. macOS 把 `MeshNet.app` 拖进“应用程序”后打开；Windows 解压后双击 `meshnet-gui.exe`。
+2. 第一次打开时点“安装并启动后台服务”，输入管理员密码（Windows 为 UAC 确认）。后台服务负责创建虚拟网卡，开机自动启动。
+3. 点“在浏览器中登录”，在网页上登录账号、核对授权码后批准本设备。
+
+之后程序常驻菜单栏 / 托盘：图标显示是否已连接，菜单里可以连接、断开、查看设备并复制 IP。关闭窗口只是隐藏，退出窗口程序不影响后台服务。
+
+### 终端界面与命令行
+
+```bash
+sudo meshnet install     # 安装为系统服务（开机自启）
+sudo meshnet login       # 在浏览器中登录并批准本设备
+meshnet tui              # 终端界面：状态、设备列表、连接方式
+meshnet status           # 各设备是直连还是中继、延迟、流量（--json 输出给脚本）
+meshnet down / up        # 断开 / 重新连接
+sudo meshnet logout      # 把本设备从网络中移除
+meshnet version          # 版本号，并检查是否有新版本
+```
+
+- 不安装服务也可以前台运行：`sudo meshnet up`，Ctrl+C 断开。
+- 默认连接 `https://mesh.5ibug.net`，连接自建服务器用 `--server https://你的域名`。
+- 没有浏览器的机器（服务器、NAS）可以用已有账号的密码登录：`sudo meshnet login --user 账号名`，按提示输入密码。
+- 账号只能在网页上注册（服务端开放注册时），客户端只能登录。
+
+Linux 服务器一行安装：
+
+```bash
+curl -fL -o meshnet.tar.gz https://mesh.5ibug.net/download/latest/linux-amd64
+tar xzf meshnet.tar.gz && sudo ./meshnet-linux-amd64/meshnet install && sudo meshnet login
+```
+
+| 系统 | 后台服务 | 程序位置 | 日志 |
+|---|---|---|---|
+| macOS | launchd `net.meshnet.client` | `/usr/local/bin/meshnet` | `/var/log/meshnet.log` |
+| Linux | systemd `meshnet.service` | `/usr/local/bin/meshnet` | `journalctl -u meshnet -f` |
+| Windows | 服务 `MeshNet` | `C:\Program Files\MeshNet\` | `%ProgramData%\MeshNet\meshnet.log` |
+
+### MagicDNS
+
+同账号的设备可以用 `设备名.mesh` 访问，如 `ssh macmini.mesh`。中文设备名使用 punycode 形式（`meshnet status` 会显示）。客户端在虚拟网段倒数第二个地址（默认 `10.88.255.254`）上应答 DNS，只接管 `.mesh` 域名：macOS 写入 `/etc/resolver/mesh`，Linux 通过 systemd-resolved 只对虚拟网卡生效，Windows 添加 NRPT 策略。客户端退出时自动恢复；不想改动系统 DNS 用 `meshnet up --no-dns`。
+
+## 自建服务端
+
+服务端是单个程序 `meshcontrol`，包含账号与设备管理、网络信息下发、中继、网页（首页、用户面板、管理后台）。需要一台有公网 IP 的 Linux 服务器（systemd）和一个域名。
+
+```bash
+tar xzf meshnet-server.tar.gz && cd server
+
+# 域名直接解析到本机：自动申请 Let's Encrypt 证书
+sudo MESH_ADMIN=你的用户名 bash install-server.sh --domain mesh.example.com
+
+# 或者域名接入 CDN：HTTPS 由 CDN 提供，服务端以 HTTP 回源（默认 80 端口）
+sudo MESH_ADMIN=你的用户名 bash install-server.sh --cdn mesh.example.com 80
+```
+
+`MESH_ADMIN` 指定的账号可以登录管理后台 `/admin/`。管理员身份在服务启动时授予已存在的账号：安装后先在用户面板 `/user/` 注册这个账号，再执行 `sudo systemctl restart meshcontrol`。CDN 需要支持 WebSocket / HTTP 升级、所有路径不缓存、回源读超时不少于 30 秒。
+
+服务器防火墙 / 安全组需要放行 TCP 80、443。客户端的 P2P 端口是 UDP 41700（被占用时随机），有公网 IP 的客户端放行它可以让更多设备直连。
+
+| 参数 | 默认 | 说明 |
+|---|---|---|
+| `-domain` | 空 | 服务器域名；设置后监听 443（HTTPS）和 80，自动申请证书 |
+| `-listen` | `:8080` | 未设置 `-domain` 时的 HTTP 监听地址 |
+| `-public-url` | 空 | 对外访问地址（如 `https://mesh.example.com`），经 CDN 以 HTTP 回源时设置 |
+| `-data` | `meshcontrol.json` | 账号与设备数据文件 |
+| `-release-dir` | 数据文件目录下的 `releases/` | 管理后台上传的安装包保存位置 |
+| `-prefix` | `10.88.0.0/16` | 虚拟网段 |
+| `-signup` | `true` | 是否允许在网页上注册账号（初始值，之后以管理后台的设置为准） |
+| `-admin` | 空 | 管理员账号，逗号分隔 |
+| `-tls-cert` / `-tls-key` | 空 | 使用自备证书 |
+
+公网使用务必走 HTTPS，否则登录密码会以明文传输。WireGuard 数据本身始终端到端加密。
+
+网页入口：`/` 首页（介绍、按访客系统推荐下载、更新日志），`/user/` 用户面板（注册、批准设备登录、管理自己的设备），`/admin/` 管理后台（账号、设备、版本发布、设置）。
+
+## 发布新版本
+
+1. 修改 `VERSION`（语义化版本，如 `0.5.0`）并提交，然后推送同名标签：
+
+   ```bash
+   git tag v$(cat VERSION) && git push origin main --tags
+   ```
+
+   GitHub Actions 会自动编译全部安装包，并创建带 `SHA256SUMS` 的 Release。也可以在 macOS 上运行 `./build.sh` 本地打包。
+
+2. 在管理后台“版本”页创建同名版本，填写更新说明（每行一条），为各平台上传安装包（或填写 Release 里的下载地址作为外部地址），然后发布。勾选“重要更新”时客户端不能跳过这个版本。
+
+3. 发布后首页立即显示新版本；客户端最多 6 小时检查一次，桌面客户端会弹出更新对话框，`meshnet status` / `meshnet tui` 会提示。
+
+公开接口：`GET /api/release/latest?platform=darwin-arm64`（检查更新）、`GET /api/releases`（版本列表）、`GET /download/latest/<平台>`（跳转到最新安装包；平台为 `darwin`、`windows-amd64`、`windows-arm64`、`linux-amd64`、`linux-arm64`）。
+
+## 从源码编译
+
+需要 Go 1.26 以上。命令行程序不需要 cgo，在任意系统上都能交叉编译：
+
+```bash
+go build -o dist/ ./cmd/meshnet ./cmd/meshcontrol ./cmd/meshprobe
+GOOS=windows GOARCH=amd64 go build -o dist/ ./cmd/meshnet
+```
+
+桌面客户端 `cmd/meshnet-gui` 基于 [Wails v3](https://v3.wails.io/)：Windows 版不需要 cgo，可在任意系统上交叉编译；macOS 版需要在 macOS 上编译（Xcode 命令行工具）；Linux 桌面版暂不提供，Linux 用 `meshnet tui`。
+
+```bash
+./build.sh                          # 全部安装包（在 macOS 上）
+./build.sh server linux windows     # 只编译这几部分（Linux 上也能用）
+```
+
+不经 `build.sh` 直接 `go build` 的版本号是 `dev`，不会检查更新。
+
+测试（端到端测试用用户态网络栈模拟设备，不需要 root）：
+
+```bash
+go test -race ./...
+```
+
+## 项目结构
+
+| 路径 | 说明 |
+|---|---|
+| `cmd/meshcontrol` | 服务端 |
+| `cmd/meshnet` | 客户端命令行、终端界面、后台服务 |
+| `cmd/meshnet-gui` | 桌面客户端（托盘 + 窗口），通过本地接口控制后台服务；`web/` 是窗口页面 |
+| `cmd/meshprobe` | 部署自检：本机模拟两台设备登录服务器、经中继互传数据，报告延迟与吞吐 |
+| `internal/control` | 控制面：账号、设备、地址分配、网络信息长轮询、版本发布；`web/` 是首页、用户面板、管理后台 |
+| `internal/relay` | 中继服务端与客户端（HTTP 升级后的帧协议，只转发同账号设备的数据） |
+| `internal/client` | 客户端引擎：登录、虚拟网卡、WireGuard、MagicDNS、本地控制接口、后台服务 |
+| `internal/magicsock` | WireGuard 的网络层：一个 UDP 端口复用 WireGuard / STUN / 打洞消息，选择直连或中继 |
+| `internal/portmap` | 路由器端口映射（PCP / NAT-PMP / UPnP） |
+| `internal/disco` | 打洞消息 Ping / Pong / CallMeMaybe（加密，防伪造） |
+| `internal/stun` | STUN 客户端 |
+| `internal/tui` | 终端界面 |
+| `internal/update` | 版本比较与更新检查 |
+| `internal/e2e` | 端到端测试 |
+
+## P2P 直连如何工作
+
+1. 客户端用一个 UDP 端口收发所有直连流量，通过 STUN 获知公网地址，并尝试向路由器申请端口映射；连同本机网卡地址一起作为候选地址上报，服务端下发给同账号的其他设备。
+2. 有流量时，向对端所有候选地址发加密的 Ping，同时经中继通知对端也向我们发 Ping。双方同时向外发包，大多数 NAT 就会放行。
+3. 收到回应的地址即可直连，延迟最低的胜出；直连期间持续心跳，收不到回应就退回中继并重新打洞。
+4. 每 5 秒检查网卡地址变化和休眠唤醒，一旦变化立即重连中继、重新探测、重新打洞。
+
+## 已知限制
+
+- 双方都是对称型 NAT 且路由器都不支持端口映射时无法直连，只能走中继。
+- 只支持 IPv4 虚拟地址。
+- 服务端数据保存在 JSON 文件中，单实例运行。
+- 没有 Linux 桌面客户端；macOS / Windows 安装包没有代码签名。
+- 更新提示只负责下载，不会自动替换安装。

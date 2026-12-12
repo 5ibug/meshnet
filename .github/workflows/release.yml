@@ -1,0 +1,94 @@
+# 推送 v* 标签（如 v0.4.0）时自动打包并创建 GitHub Release。
+# 发布流程：修改 VERSION → 提交 → git tag v$(cat VERSION) → git push origin main --tags
+name: Release
+
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: read
+
+env:
+  GOPROXY: https://proxy.golang.org,direct
+
+jobs:
+  version:
+    name: 检查版本号
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.v.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: v
+        run: |
+          file="$(tr -d '[:space:]' < VERSION)"
+          tag="${GITHUB_REF_NAME#v}"
+          if [ "$file" != "$tag" ]; then
+            echo "::error::标签 $GITHUB_REF_NAME 与 VERSION 文件（$file）不一致"
+            exit 1
+          fi
+          echo "version=$file" >> "$GITHUB_OUTPUT"
+
+  build-linux:
+    name: 服务端 / Linux / Windows
+    needs: version
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - run: ./build.sh server linux windows
+        env:
+          MESHNET_VERSION: ${{ needs.version.outputs.version }}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dist-linux
+          path: |
+            dist/meshnet-server.tar.gz
+            dist/meshnet-linux-*.tar.gz
+            dist/meshnet-windows-*.zip
+          if-no-files-found: error
+
+  build-macos:
+    name: macOS
+    needs: version
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - run: ./build.sh macos
+        env:
+          MESHNET_VERSION: ${{ needs.version.outputs.version }}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dist-macos
+          path: dist/MeshNet-macos.zip
+          if-no-files-found: error
+
+  release:
+    name: 创建 Release
+    needs: [version, build-linux, build-macos]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+      - name: 校验和
+        run: cd dist && sha256sum * > SHA256SUMS && cat SHA256SUMS
+      - name: 发布
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          VERSION: ${{ needs.version.outputs.version }}
+        run: |
+          prerelease=""
+          case "$VERSION" in *-*) prerelease="--prerelease" ;; esac
+          gh release create "$GITHUB_REF_NAME" dist/* \
+            --title "MeshNet $VERSION" --generate-notes $prerelease

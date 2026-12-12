@@ -1,0 +1,5 @@
+dist/
+*.json.tmp
+meshcontrol.json
+.DS_Store
+.claude/

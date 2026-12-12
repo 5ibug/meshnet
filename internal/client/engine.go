@@ -1,0 +1,559 @@
+package client
+
+import (
+	"bytes"
+	"context"
+	"crypto/rand"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"log"
+	"net/netip"
+	"os"
+	"runtime"
+	"strings"
+	"sync"
+	"time"
+
+	"golang.zx2c4.com/wireguard/device"
+	"golang.zx2c4.com/wireguard/tun"
+
+	"meshnet/internal/key"
+	"meshnet/internal/magicsock"
+	"meshnet/internal/protocol"
+	"meshnet/internal/relay"
+)
+
+// DefaultServer 是未指定 --server 时使用的服务器（可在编译时用
+// -ldflags "-X meshnet/internal/client.DefaultServer=..." 修改）。
+var DefaultServer = "https://mesh.5ibug.net"
+
+// DefaultMTU：WireGuard 包外面还要套中继帧/UDP 头，1280 在各种网络下都安全。
+const DefaultMTU = 1280
+
+type Options struct {
+	StatePath string
+
+	// 登录参数：仅当本地没有有效登录状态，或服务器/用户名与已保存的不同时才使用。
+	ServerURL string
+	User      string
+	Password  string
+	Hostname  string
+	// 没有提供 User 和 Password 时使用浏览器授权登录：ShowAuth 负责把网址和授权码告诉用户
+	// （打印、打开浏览器等），之后客户端轮询直到用户在网页上批准。
+	ShowAuth func(url, code string)
+	// PromptPassword 在用密码登录（提供了 User）但没有提供密码时调用。
+	PromptPassword func() (string, error)
+
+	MTU     int
+	Verbose bool
+
+	// DisableMagicDNS 不修改系统 DNS 设置（MagicDNS 服务本身仍在虚拟网段内应答）。
+	DisableMagicDNS bool
+
+	// LocalAPI 是本地接口的地址（见 DefaultLocalAPI），由 Backend 提供，为空时不提供。
+	LocalAPI string
+
+	// onEngine 在引擎启动（非 nil）和停止（nil）时调用，供 Backend 查询运行状态。
+	onEngine func(*engine)
+	// Version 是客户端版本，出现在本地接口的状态中。
+	Version string
+
+	// P2P 直连相关。ListenAddr 默认 ":41700"；STUNServers 为 nil 时用内置列表。
+	ListenAddr    string
+	STUNServers   []string
+	DisableSTUN   bool
+	DisableDirect bool
+	// OnConn 在 P2P 连接层创建后调用（测试用）。
+	OnConn func(*magicsock.Conn)
+
+	// MakeTUN 创建并配置虚拟网卡。为空时使用系统虚拟网卡（需要管理员权限）。
+	// 测试中用用户态网络栈替代。
+	MakeTUN func(self netip.Addr, prefix netip.Prefix, mtu int) (tun.Device, error)
+	// OnNetMap 在每次收到新的网络地图后调用。
+	OnNetMap func(*protocol.NetMap)
+	Logf     func(format string, args ...any)
+}
+
+func (o *Options) logf(format string, args ...any) {
+	if o.Logf != nil {
+		o.Logf(format, args...)
+	} else {
+		log.Printf(format, args...)
+	}
+}
+
+// EnsureLogin 加载本地状态，必要时向控制面注册（登录）。
+func EnsureLogin(ctx context.Context, o *Options) (*State, error) {
+	st, err := LoadState(o.StatePath)
+	if err != nil {
+		return nil, fmt.Errorf("读取状态文件失败: %w", err)
+	}
+	if o.ServerURL != "" && o.ServerURL != st.Server {
+		st.Server, st.Token = strings.TrimRight(o.ServerURL, "/"), ""
+	}
+	if o.User != "" && o.User != st.User {
+		st.User, st.Token = o.User, ""
+	}
+	if st.PrivateKey.IsZero() {
+		if st.PrivateKey, err = key.NewPrivate(); err != nil {
+			return nil, err
+		}
+		st.Token = ""
+	}
+	if st.Token != "" {
+		return st, nil
+	}
+
+	if st.Server == "" {
+		st.Server = DefaultServer
+	}
+	hostname := o.Hostname
+	if hostname == "" {
+		hostname, _ = os.Hostname()
+	}
+	var resp *protocol.RegisterResponse
+	if o.User != "" || o.Password != "" {
+		// 用已有账号的密码登录（适合无浏览器的服务器、脚本）
+		if st.User == "" {
+			return nil, errors.New("用密码登录时请提供 --user")
+		}
+		pw := o.Password
+		if pw == "" && o.PromptPassword != nil {
+			if pw, err = o.PromptPassword(); err != nil {
+				return nil, err
+			}
+		}
+		if pw == "" {
+			return nil, errors.New("尚未登录：请提供密码")
+		}
+		resp, err = Register(ctx, st.Server, protocol.RegisterRequest{
+			User:     st.User,
+			Password: pw,
+			Hostname: hostname,
+			OS:       runtime.GOOS,
+			NodeKey:  st.PrivateKey.Public(),
+		})
+	} else {
+		resp, err = browserLogin(ctx, o, st, hostname)
+	}
+	if err != nil {
+		return nil, fmt.Errorf("登录失败: %w", err)
+	}
+	if resp.User != "" {
+		st.User = resp.User
+	}
+	st.Token = resp.Token
+	if err := st.Save(o.StatePath); err != nil {
+		return nil, fmt.Errorf("保存状态失败: %w", err)
+	}
+	o.logf("登录成功：本机 %s，虚拟 IP %v", resp.Self.Name, resp.Self.IP)
+	return st, nil
+}
+
+// browserLogin 发起浏览器授权，等待用户在网页上批准后返回登录结果。
+func browserLogin(ctx context.Context, o *Options, st *State, hostname string) (*protocol.RegisterResponse, error) {
+	start, err := AuthStart(ctx, st.Server, protocol.AuthStartRequest{
+		Hostname: hostname,
+		OS:       runtime.GOOS,
+		NodeKey:  st.PrivateKey.Public(),
+	})
+	if err != nil {
+		return nil, err
+	}
+	if o.ShowAuth != nil {
+		o.ShowAuth(start.URL, start.Code)
+	} else {
+		o.logf("请在浏览器中打开 %s 批准本设备登录（授权码 %s）", start.URL, start.Code)
+	}
+	interval := time.Duration(start.Interval) * time.Second
+	if interval < time.Second {
+		interval = 2 * time.Second
+	}
+	deadline := time.Now().Add(time.Duration(start.ExpiresIn) * time.Second)
+	for {
+		resp, err := AuthPoll(ctx, st.Server, protocol.AuthPollRequest{Code: start.Code, NodeKey: st.PrivateKey.Public()})
+		if err == nil {
+			return resp, nil
+		}
+		if !errors.Is(err, errAuthPending) {
+			// 网络抖动时继续等待，其他错误（拒绝、过期）直接返回
+			var se *statusError
+			if errors.Is(err, ErrAuthDenied) || errors.Is(err, ErrAuthExpired) || errors.As(err, &se) || ctx.Err() != nil {
+				return nil, err
+			}
+			o.logf("查询授权结果失败（稍后重试）: %v", err)
+		}
+		if time.Now().After(deadline) {
+			return nil, ErrAuthExpired
+		}
+		select {
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		case <-time.After(interval):
+		}
+	}
+}
+
+// Run 登录、创建虚拟网卡、启动 WireGuard，并持续同步网络地图，直到 ctx 结束。
+func Run(ctx context.Context, o Options) error {
+	if o.MTU == 0 {
+		o.MTU = DefaultMTU
+	}
+	st, err := EnsureLogin(ctx, &o)
+	if err != nil {
+		return err
+	}
+
+	nm, err := FetchNetMap(ctx, st.Server, st.Token, 0)
+	if errors.Is(err, ErrUnauthorized) {
+		st.Token = ""
+		st.Save(o.StatePath)
+		return fmt.Errorf("%w（本设备可能已在其他地方被移除）", err)
+	}
+	if err != nil {
+		return fmt.Errorf("获取网络信息失败: %w", err)
+	}
+
+	makeTUN := o.MakeTUN
+	if makeTUN == nil {
+		makeTUN = createOSTUN
+	}
+	tdev, err := makeTUN(nm.Self.IP, nm.Prefix, o.MTU)
+	if err != nil {
+		return fmt.Errorf("创建虚拟网卡失败（需要管理员/root 权限）: %w", err)
+	}
+	dns := newMagicDNS(nm.Prefix)
+	tunName, _ := tdev.Name()
+	tdev = wrapLoopback(tdev, nm.Self.IP, dns)
+	if o.MakeTUN == nil && !o.DisableMagicDNS {
+		if undo, err := configureDNS(tunName, dns.ip, dns.suffix); err != nil {
+			o.logf("MagicDNS 未启用: %v", err)
+		} else {
+			defer undo()
+			o.logf("MagicDNS 已启用：可以用 设备名.%s 访问其他设备", dns.suffix)
+		}
+	}
+
+	ctx, cancel := context.WithCancelCause(ctx)
+	defer cancel(nil)
+
+	// 本进程的会话 ID：对端看到它变化，就知道本机重启过，会丢弃旧会话立即重新握手。
+	rc := relay.NewClient(st.Server, st.Token, randomSession(), o.logf)
+	go func() {
+		if err := rc.Run(ctx); errors.Is(err, relay.ErrUnauthorized) {
+			cancel(ErrUnauthorized)
+		}
+	}()
+
+	reportNow := make(chan struct{}, 1)
+	ms, err := magicsock.New(magicsock.Options{
+		PrivateKey:      st.PrivateKey,
+		Relay:           rc,
+		ListenAddr:      o.ListenAddr,
+		STUNServers:     o.STUNServers,
+		DisableSTUN:     o.DisableSTUN,
+		DisableDirect:   o.DisableDirect,
+		ExcludePrefixes: []netip.Prefix{nm.Prefix},
+		OnChange: func() {
+			select {
+			case reportNow <- struct{}{}:
+			default:
+			}
+		},
+		Logf: o.logf,
+	})
+	if err != nil {
+		return err
+	}
+	defer ms.Close()
+	if o.OnConn != nil {
+		o.OnConn(ms)
+	}
+	if ms.Port() != 0 {
+		o.logf("P2P 端口: UDP %d", ms.Port())
+	}
+
+	logger := &device.Logger{
+		Verbosef: func(string, ...any) {},
+		Errorf:   func(f string, a ...any) { o.logf("wireguard: "+f, a...) },
+	}
+	if o.Verbose {
+		logger.Verbosef = func(f string, a ...any) { o.logf("wireguard: "+f, a...) }
+	}
+	wg := device.NewDevice(tdev, ms.Bind(), logger)
+	defer wg.Close()
+	if err := wg.IpcSet("private_key=" + st.PrivateKey.Hex() + "\n"); err != nil {
+		return err
+	}
+	if err := wg.Up(); err != nil {
+		return err
+	}
+
+	e := &engine{opts: &o, wg: wg, ms: ms, rc: rc, dns: dns, peers: map[key.Public]peerConf{}}
+	e.status.st, e.status.version, e.status.started = st, o.Version, time.Now()
+	if err := e.apply(nm); err != nil {
+		return err
+	}
+	if o.onEngine != nil {
+		o.onEngine(e)
+		defer o.onEngine(nil)
+	}
+
+	go e.reportLoop(ctx, st, reportNow)
+	go e.netmonLoop(ctx, rc)
+
+	// 网络地图长轮询
+	since := nm.Version
+	for {
+		// 每次长轮询用独立的 ctx：网络变化时取消它，立即用新连接重新请求
+		pollCtx, pollCancel := context.WithCancel(ctx)
+		e.setPollCancel(pollCancel)
+		nm, err := FetchNetMap(pollCtx, st.Server, st.Token, since)
+		interrupted := pollCtx.Err() != nil
+		pollCancel()
+		if interrupted && ctx.Err() == nil {
+			continue
+		}
+		if ctx.Err() != nil {
+			if c := context.Cause(ctx); errors.Is(c, ErrUnauthorized) {
+				return c
+			}
+			return nil
+		}
+		if errors.Is(err, ErrUnauthorized) {
+			return err
+		}
+		if err != nil {
+			o.logf("同步网络信息失败: %v，5 秒后重试", err)
+			select {
+			case <-time.After(5 * time.Second):
+			case <-ctx.Done():
+			}
+			continue
+		}
+		if nm == nil {
+			continue // 长轮询超时，无变化
+		}
+		since = nm.Version
+		if err := e.apply(nm); err != nil {
+			o.logf("应用网络配置失败: %v", err)
+		}
+	}
+}
+
+type engine struct {
+	opts   *Options
+	wg     *device.Device
+	ms     *magicsock.Conn
+	rc     *relay.Client
+	dns    *magicDNS
+	status statusSource
+	peers  map[key.Public]peerConf
+	names  map[key.Public]string
+
+	pollMu     sync.Mutex
+	pollCancel context.CancelFunc
+}
+
+func (e *engine) setPollCancel(f context.CancelFunc) {
+	e.pollMu.Lock()
+	e.pollCancel = f
+	e.pollMu.Unlock()
+}
+
+func (e *engine) cancelPoll() {
+	e.pollMu.Lock()
+	if e.pollCancel != nil {
+		e.pollCancel()
+	}
+	e.pollMu.Unlock()
+}
+
+const (
+	reportInterval = time.Minute     // 即使没有变化也定期上报（供管理后台展示）
+	stunInterval   = 2 * time.Minute // 定期重新探测公网地址（NAT 映射可能变化）
+	netmonInterval = 5 * time.Second
+)
+
+// reportLoop 收集本机候选地址并上报控制面；候选地址或连接方式变化时立即上报。
+func (e *engine) reportLoop(ctx context.Context, st *State, trigger <-chan struct{}) {
+	e.ms.UpdateEndpoints(ctx)
+	var last []byte
+	var lastAt time.Time
+	report := func() {
+		req := protocol.ReportRequest{Endpoints: e.ms.Endpoints(), NAT: e.ms.NAT(), Peers: e.ms.PeerStatus(), PortMap: e.ms.PortMap(), Version: e.status.version}
+		if req.Endpoints == nil {
+			req.Endpoints = []netip.AddrPort{}
+		}
+		b, _ := json.Marshal(req)
+		if bytes.Equal(b, last) && time.Since(lastAt) < reportInterval {
+			return
+		}
+		rctx, cancel := context.WithTimeout(ctx, 15*time.Second)
+		defer cancel()
+		if err := Report(rctx, st.Server, st.Token, req); err != nil {
+			if ctx.Err() == nil {
+				e.opts.logf("上报连接状态失败: %v", err)
+			}
+			return
+		}
+		if !bytes.Equal(b, last) && e.opts.Verbose {
+			e.opts.logf("本机候选地址: %v（NAT: %s）", req.Endpoints, natName(req.NAT))
+		}
+		last, lastAt = b, time.Now()
+	}
+	report()
+	stunT := time.NewTicker(stunInterval)
+	defer stunT.Stop()
+	t := time.NewTicker(15 * time.Second)
+	defer t.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-trigger:
+			// 稍等片刻，把短时间内的多次变化合并成一次上报
+			select {
+			case <-time.After(time.Second):
+			case <-ctx.Done():
+				return
+			}
+		case <-stunT.C:
+			e.ms.UpdateEndpoints(ctx)
+		case <-t.C:
+		}
+		report()
+	}
+}
+
+// netmonLoop 检测网络变化（网卡地址变化、休眠唤醒），变化后立即重建连接，不必等各种超时。
+func (e *engine) netmonLoop(ctx context.Context, rc *relay.Client) {
+	fp := e.ms.LocalFingerprint()
+	last := time.Now()
+	t := time.NewTicker(netmonInterval)
+	defer t.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case now := <-t.C:
+			// Round(0) 去掉单调时钟，得到墙上时间差；系统休眠期间单调时钟不走，墙上时间会跳变
+			slept := now.Round(0).Sub(last.Round(0)) > 3*netmonInterval
+			last = now
+			nfp := e.ms.LocalFingerprint()
+			if !slept && nfp == fp {
+				continue
+			}
+			fp = nfp
+			if slept {
+				e.opts.logf("检测到系统休眠唤醒，重新建立连接")
+			} else {
+				e.opts.logf("检测到网络变化，重新建立连接")
+			}
+			e.ms.ResetPaths()
+			rc.Reconnect()
+			e.cancelPoll()
+			go e.ms.UpdateEndpoints(ctx)
+		}
+	}
+}
+
+func natName(s string) string {
+	switch s {
+	case "none":
+		return "无（公网 IP）"
+	case "easy":
+		return "锥型，易打洞"
+	case "hard":
+		return "对称型，难打洞"
+	}
+	return "未知"
+}
+
+type peerConf struct {
+	ip netip.Addr
+	// session 是最近一次见到的对端会话 ID（对端离线时保留旧值，用来识别"重启后重新上线"）。
+	session string
+}
+
+// apply 把网络地图增量地同步到 WireGuard 的对端列表。
+func (e *engine) apply(nm *protocol.NetMap) error {
+	want := make(map[key.Public]peerConf, len(nm.Peers))
+	for _, p := range nm.Peers {
+		pc := peerConf{ip: p.IP, session: p.Session}
+		if pc.session == "" {
+			pc.session = e.peers[p.NodeKey].session
+		}
+		want[p.NodeKey] = pc
+	}
+	var b strings.Builder
+	for k, old := range e.peers {
+		pc, ok := want[k]
+		// 对端被移除，或对端进程重启过（会话 ID 被另一个值替换）：
+		// 删除该 peer，丢弃旧的加密会话，下一个包会立即发起新握手（否则要等约 15 秒超时）。
+		// 会话 ID 从"未知"变为某个值时不重置，避免打断刚建立的会话。
+		if !ok || (old.session != "" && pc.session != old.session) {
+			fmt.Fprintf(&b, "public_key=%s\nremove=true\n", k.Hex())
+			delete(e.peers, k)
+		}
+	}
+	for k, pc := range want {
+		if old, ok := e.peers[k]; ok && old.ip == pc.ip {
+			continue
+		}
+		// endpoint 填对端公钥，由 relayBind 解析为"经中继发往该设备"。
+		fmt.Fprintf(&b, "public_key=%s\nendpoint=%s\nreplace_allowed_ips=true\nallowed_ip=%s/32\n",
+			k.Hex(), k.Hex(), pc.ip)
+	}
+	if b.Len() > 0 {
+		if err := e.wg.IpcSet(b.String()); err != nil {
+			return err
+		}
+	}
+	e.peers = want
+	e.ms.SetPeers(nm.Peers)
+	e.dns.update(nm)
+	e.setNetMap(nm)
+
+	e.opts.logf("%s", FormatNetMap(nm, e.pathString))
+	if e.opts.OnNetMap != nil {
+		e.opts.OnNetMap(nm)
+	}
+	return nil
+}
+
+func randomSession() string {
+	b := make([]byte, 8)
+	rand.Read(b)
+	return hex.EncodeToString(b)
+}
+
+func (e *engine) pathString(k key.Public) string {
+	if addr, lat, ok := e.ms.Path(k); ok {
+		return fmt.Sprintf("在线（直连 %v，%v）", addr, lat.Round(100*time.Microsecond))
+	}
+	return "在线（中继）"
+}
+
+// FormatNetMap 把网络地图格式化为设备列表表格。path 为空时在线设备只显示"在线"。
+func FormatNetMap(nm *protocol.NetMap, path func(key.Public) string) string {
+	var b strings.Builder
+	fmt.Fprintf(&b, "网络设备列表（网段 %v）:\n", nm.Prefix)
+	fmt.Fprintf(&b, "  %-20s %-15s %-8s %s\n", nm.Self.Name, nm.Self.IP, nm.Self.OS, "本机")
+	for _, p := range nm.Peers {
+		state := "在线"
+		if path != nil && p.Online {
+			state = path(p.NodeKey)
+		}
+		if !p.Online {
+			state = "离线"
+			if !p.LastSeen.IsZero() {
+				state += "，最后在线 " + p.LastSeen.Local().Format("01-02 15:04")
+			}
+		}
+		fmt.Fprintf(&b, "  %-20s %-15s %-8s %s\n", p.Name, p.IP, p.OS, state)
+	}
+	return strings.TrimRight(b.String(), "\n")
+}
