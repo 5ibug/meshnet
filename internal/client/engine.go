@@ -54,6 +54,9 @@ type Options struct {
 	// DisableMagicDNS 不修改系统 DNS 设置（MagicDNS 服务本身仍在虚拟网段内应答）。
 	DisableMagicDNS bool
 
+	// Service 表示以系统服务方式运行（可以自动安装更新：替换程序后退出，由服务管理器重启）。
+	Service bool
+
 	// LocalAPI 是本地接口的地址（见 DefaultLocalAPI），由 Backend 提供，为空时不提供。
 	LocalAPI string
 

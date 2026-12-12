@@ -15,6 +15,7 @@ import (
 	"github.com/charmbracelet/lipgloss"
 
 	"github.com/5ibug/meshnet/internal/client"
+	"github.com/5ibug/meshnet/internal/update"
 )
 
 // Options 是终端界面的参数。
@@ -217,6 +218,15 @@ func (m *model) key(k tea.KeyMsg) tea.Cmd {
 			}
 		}
 	case "v":
+		if u := m.st.Update; u != nil && m.st.CanInstall && update.Installable(u) {
+			if m.st.Installing != "" {
+				return nil
+			}
+			return m.act("正在下载并安装 "+u.Version+"，完成后后台服务自动重新启动", func(ctx context.Context) error {
+				_, err := m.o.Local.InstallUpdate(ctx)
+				return err
+			})
+		}
 		if u := m.st.Update; u != nil && m.o.OpenBrowser != nil {
 			link := u.URL
 			if link == "" {
@@ -249,6 +259,15 @@ func (m *model) View() string {
 	if m.err == nil && m.st != nil && m.st.Update != nil {
 		u := m.st.Update
 		line := fmt.Sprintf("有新版本 %s（当前 %s），按 v 下载", u.Version, m.st.Version)
+		switch {
+		case m.st.Installing != "":
+			line = fmt.Sprintf("正在安装新版本 %s，完成后后台服务自动重新启动…", m.st.Installing)
+		case m.st.CanInstall && update.Installable(u):
+			line = fmt.Sprintf("有新版本 %s（当前 %s），按 v 安装", u.Version, m.st.Version)
+			if m.st.InstallError != "" {
+				line += "（上次安装失败：" + m.st.InstallError + "）"
+			}
+		}
 		if u.Force {
 			line = "重要更新：" + line
 		}
@@ -497,7 +516,11 @@ func (m *model) footer() string {
 		}
 		keys = append(keys, k("w", "网页面板"))
 		if m.st.Update != nil {
-			keys = append(keys, k("v", "下载新版本"))
+			if m.st.CanInstall && update.Installable(m.st.Update) {
+				keys = append(keys, k("v", "安装新版本"))
+			} else {
+				keys = append(keys, k("v", "下载新版本"))
+			}
 		}
 		if m.st.State != "needs_login" {
 			keys = append(keys, k("o", "注销"))

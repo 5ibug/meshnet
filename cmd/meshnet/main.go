@@ -65,6 +65,10 @@ func usage() {
         断开连接（后台服务不再自动连接，直到 meshnet up）
   meshnet logout
         注销本设备（从网络中移除）
+  meshnet update
+        下载并安装最新版本（后台服务会自动重新启动）
+  meshnet set --auto-update=true|false
+        发现新版本后自动安装（需要安装为系统服务）
   meshnet version
         显示版本
 
@@ -104,7 +108,13 @@ func main() {
 		err = cmdSet(ctx, os.Args[2:])
 	case "logout":
 		err = cmdLogout(ctx, os.Args[2:])
+	case "update":
+		err = cmdUpdate(ctx, os.Args[2:])
 	case "version", "--version", "-version":
+		if len(os.Args) > 2 && os.Args[2] == "--short" {
+			fmt.Println(version) // 自动安装时用来确认新程序能运行
+			return
+		}
 		runVersion()
 	case "-h", "--help", "help":
 		usage()
@@ -191,7 +201,7 @@ func cmdUp(ctx context.Context, args []string) error {
 			}
 		}
 		if advertise != nil {
-			if err := setPrefs(ctx, o.StatePath, advertise, nil); err != nil {
+			if err := setPrefs(ctx, o.StatePath, advertise, nil, nil); err != nil {
 				return err
 			}
 		}
@@ -309,28 +319,32 @@ func cmdSet(ctx context.Context, args []string) error {
 	fs := flag.NewFlagSet("set", flag.ExitOnError)
 	statePath := fs.String("state", client.DefaultStatePath(), "状态文件路径")
 	var advertise *string
-	var accept *bool
+	var accept, autoUpdate *bool
+	boolFlag := func(dst **bool) func(string) error {
+		return func(v string) error {
+			b, err := strconv.ParseBool(v)
+			if err != nil {
+				return errors.New("应为 true 或 false")
+			}
+			*dst = &b
+			return nil
+		}
+	}
 	fs.Func("advertise-routes", "为其他设备转发的局域网网段，逗号分隔，如 192.168.1.0/24；留空表示不再转发", func(v string) error {
 		advertise = &v
 		return nil
 	})
-	fs.Func("accept-routes", "是否使用其他设备转发的网段（true / false，默认 true）", func(v string) error {
-		b, err := strconv.ParseBool(v)
-		if err != nil {
-			return errors.New("应为 true 或 false")
-		}
-		accept = &b
-		return nil
-	})
+	fs.Func("accept-routes", "是否使用其他设备转发的网段（true / false，默认 true）", boolFlag(&accept))
+	fs.Func("auto-update", "发现新版本后是否自动安装（true / false，默认 false，需要安装为系统服务）", boolFlag(&autoUpdate))
 	fs.Parse(args)
-	if advertise == nil && accept == nil {
+	if advertise == nil && accept == nil && autoUpdate == nil {
 		fs.Usage()
 		return errors.New("没有要修改的设置")
 	}
-	return setPrefs(ctx, *statePath, advertise, accept)
+	return setPrefs(ctx, *statePath, advertise, accept, autoUpdate)
 }
 
-func setPrefs(ctx context.Context, statePath string, advertise *string, accept *bool) error {
+func setPrefs(ctx context.Context, statePath string, advertise *string, accept, autoUpdate *bool) error {
 	var p client.Prefs
 	if advertise != nil {
 		routes, err := protocol.ParseRoutes(*advertise, netip.Prefix{})
@@ -340,6 +354,7 @@ func setPrefs(ctx context.Context, statePath string, advertise *string, accept *
 		p.AdvertiseRoutes = &routes
 	}
 	p.AcceptRoutes = accept
+	p.AutoUpdate = autoUpdate
 
 	var server string
 	var routes, approved []netip.Prefix
@@ -362,6 +377,9 @@ func setPrefs(ctx context.Context, statePath string, advertise *string, accept *
 		if accept != nil {
 			s.NoAcceptRoutes = !*accept
 		}
+		if autoUpdate != nil {
+			s.AutoUpdate = *autoUpdate
+		}
 		if err := s.Save(statePath); err != nil {
 			return err
 		}
@@ -369,6 +387,13 @@ func setPrefs(ctx context.Context, statePath string, advertise *string, accept *
 		fmt.Println("客户端没有运行，设置已保存，下次连接时生效。")
 	default:
 		return err
+	}
+	if autoUpdate != nil {
+		if *autoUpdate {
+			fmt.Println("已开启自动更新：后台服务发现新版本后会自动下载安装并重新启动。")
+		} else {
+			fmt.Println("已关闭自动更新。可以用 meshnet update 手动更新。")
+		}
 	}
 	if accept != nil {
 		if *accept {
@@ -453,8 +478,16 @@ func cmdLogin(ctx context.Context, args []string) error {
 }
 
 // runService 是系统服务的主循环：未登录时等待登录，连接中断后自动重试，并提供本地接口。
+// runService 以系统服务方式运行。安装了新版本后退出进程（退出码非 0），
+// 由服务管理器用新程序重新启动（systemd Restart=always、launchd KeepAlive、Windows 服务失败重启）。
 func runService(ctx context.Context, o client.Options) error {
-	return client.NewBackend(o).Run(ctx)
+	o.Service = true
+	err := client.NewBackend(o).Run(ctx)
+	if errors.Is(err, client.ErrRestart) {
+		log.Printf("已安装新版本，退出后由服务管理器重新启动")
+		os.Exit(75)
+	}
+	return err
 }
 
 func cmdInstall(args []string) error {
@@ -543,7 +576,17 @@ func cmdStatus(ctx context.Context, args []string) error {
 }
 
 func printStatus(s *client.Status) {
-	defer printUpdate(s.Update)
+	defer func() {
+		switch {
+		case s.Installing != "":
+			fmt.Printf("\n正在安装新版本 %s，完成后后台服务自动重新启动\n", s.Installing)
+		default:
+			printUpdate(s.Update)
+			if s.InstallError != "" {
+				fmt.Println("上次安装更新失败：" + s.InstallError)
+			}
+		}
+	}()
 	switch s.State {
 	case "needs_login":
 		fmt.Printf("未登录（服务器 %s）。运行 meshnet login 登录\n", s.Server)
@@ -759,6 +802,9 @@ func printUpdate(u *update.Info) {
 		link = u.PageURL
 	}
 	fmt.Printf("\n有新版本 %s：%s\n", u.Version, link)
+	if update.Installable(u) {
+		fmt.Println("运行 meshnet update 安装（meshnet set --auto-update=true 开启自动更新）")
+	}
 }
 
 // runVersion 打印版本号，并向服务器查询是否有新版本。

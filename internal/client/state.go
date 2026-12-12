@@ -24,6 +24,8 @@ type State struct {
 	AdvertiseRoutes []netip.Prefix `json:"advertise_routes,omitempty"`
 	// NoAcceptRoutes 为 true 时不使用其他设备转发的网段。
 	NoAcceptRoutes bool `json:"no_accept_routes,omitempty"`
+	// AutoUpdate 为 true 时后台服务发现新版本后自动安装。
+	AutoUpdate bool `json:"auto_update,omitempty"`
 }
 
 // DefaultStatePath 返回默认状态文件路径。

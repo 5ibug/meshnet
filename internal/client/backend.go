@@ -39,6 +39,14 @@ type Backend struct {
 	token     string // 本地接口令牌（TCP 监听时使用）
 	upd       *update.Info
 
+	// 自动安装更新
+	installFn     func(ctx context.Context, server string, info *update.Info) error
+	installing    string // 正在安装的版本
+	installErr    string // 上次安装失败的原因
+	failedVersion string // 自动安装失败过的版本（不再自动重试）
+	restarting    bool   // 已安装新版本，Run 返回 ErrRestart
+	quit          context.CancelFunc
+
 	paused int // 大于 0 时不自动连接（注销过程中：令牌还没清除，不能让连接循环立即重连）
 }
 
@@ -57,7 +65,9 @@ func NewBackend(o Options) *Backend {
 	if o.MTU == 0 {
 		o.MTU = DefaultMTU
 	}
-	return &Backend{o: o, started: time.Now(), wake: make(chan struct{}, 1)}
+	b := &Backend{o: o, started: time.Now(), wake: make(chan struct{}, 1)}
+	b.installFn = b.installBinary
+	return b
 }
 
 func (b *Backend) logf(f string, a ...any) { b.o.logf(f, a...) }
@@ -70,7 +80,25 @@ func (b *Backend) poke() {
 }
 
 // Run 提供本地接口并保持连接，直到 ctx 结束。
+// 安装了新版本时返回 ErrRestart，调用者应退出进程，由服务管理器重新启动。
 func (b *Backend) Run(ctx context.Context) error {
+	ctx, quit := context.WithCancel(ctx)
+	defer quit()
+	b.mu.Lock()
+	b.quit = quit
+	b.mu.Unlock()
+	err := b.run(ctx)
+	b.mu.Lock()
+	restarting := b.restarting
+	b.mu.Unlock()
+	if restarting {
+		return ErrRestart
+	}
+	return err
+}
+
+func (b *Backend) run(ctx context.Context) error {
+	b.cleanupOld()
 	if b.o.LocalAPI != "" {
 		if err := b.serve(ctx, b.o.LocalAPI); err != nil {
 			return fmt.Errorf("本地接口启动失败: %w", err)
@@ -197,7 +225,10 @@ func (b *Backend) Status() *Status {
 	s.Error = lastErr
 	b.mu.Lock()
 	s.Update = b.upd
+	s.Installing, s.InstallError = b.installing, b.installErr
 	b.mu.Unlock()
+	s.AutoUpdate = st.AutoUpdate
+	s.CanInstall = b.canInstall()
 	return s
 }
 
@@ -238,6 +269,9 @@ func (b *Backend) updateLoop(ctx context.Context) {
 		if changed && info != nil {
 			b.logf("发现新版本 %s（当前 %s）：%s", info.Version, b.o.Version, info.PageURL)
 		}
+		if info != nil {
+			b.autoInstall(ctx, info)
+		}
 	}
 }
 
@@ -265,6 +299,7 @@ func (b *Backend) Up() error {
 type Prefs struct {
 	AdvertiseRoutes *[]netip.Prefix `json:"advertise_routes,omitempty"`
 	AcceptRoutes    *bool           `json:"accept_routes,omitempty"`
+	AutoUpdate      *bool           `json:"auto_update,omitempty"`
 }
 
 // SetPrefs 修改设置：保存到状态文件，正在连接时立即生效。
@@ -291,6 +326,12 @@ func (b *Backend) SetPrefs(p Prefs) error {
 	if p.AcceptRoutes != nil {
 		st.NoAcceptRoutes = !*p.AcceptRoutes
 	}
+	if p.AutoUpdate != nil {
+		if *p.AutoUpdate && !b.canInstall() {
+			return errors.New("只有后台服务可以自动安装更新")
+		}
+		st.AutoUpdate = *p.AutoUpdate
+	}
 	if err := st.Save(b.o.StatePath); err != nil {
 		return err
 	}
@@ -299,6 +340,20 @@ func (b *Backend) SetPrefs(p Prefs) error {
 	b.mu.Unlock()
 	if eng != nil {
 		eng.setPrefs(st.AdvertiseRoutes, !st.NoAcceptRoutes)
+	}
+	if p.AutoUpdate != nil {
+		if st.AutoUpdate {
+			b.logf("已开启自动更新")
+			b.mu.Lock()
+			upd := b.upd
+			b.failedVersion = ""
+			b.mu.Unlock()
+			if upd != nil {
+				go b.autoInstall(context.Background(), upd)
+			}
+		} else {
+			b.logf("已关闭自动更新")
+		}
 	}
 	if p.AdvertiseRoutes != nil {
 		if len(st.AdvertiseRoutes) > 0 {
@@ -499,6 +554,14 @@ func (b *Backend) serve(ctx context.Context, addr string) error {
 			return
 		}
 		writeLocal(w, http.StatusOK, b.Status())
+	}))
+	mux.HandleFunc("POST /update/install", b.control(func(w http.ResponseWriter, r *http.Request) {
+		v, err := b.InstallUpdate(r.Context())
+		if err != nil {
+			writeLocal(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+			return
+		}
+		writeLocal(w, http.StatusAccepted, map[string]string{"version": v})
 	}))
 	mux.HandleFunc("POST /logout", b.control(func(w http.ResponseWriter, r *http.Request) {
 		if err := b.Logout(r.Context()); err != nil {

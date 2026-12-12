@@ -10,7 +10,7 @@
 - **开着代理也能用**：Clash 等代理开启 TUN 模式时，P2P 流量自动绕过代理
 - **休眠、换网自动恢复**：检测到休眠唤醒或网络变化后立即重新连接
 - **桌面客户端**（macOS / Windows）、**终端界面**和**命令行**（macOS / Windows / Linux）
-- **自动检查更新**：服务端发布新版本后，客户端弹出更新提示
+- **一键更新**：服务端发布新版本后，桌面客户端点“立即安装”即可（校验 SHA-256 后替换并自动重启），也可以开启自动更新
 
 ```
  office-pc (10.88.0.2)                                  macmini (10.88.0.1)
@@ -57,6 +57,8 @@ meshnet status           # 各设备是直连还是中继、延迟、流量（--
 meshnet down / up        # 断开 / 重新连接
 meshnet set --advertise-routes 192.168.1.0/24   # 转发本机所在的局域网（见下文）
 sudo meshnet logout      # 把本设备从网络中移除
+meshnet update           # 下载并安装最新版本，后台服务自动重启
+meshnet set --auto-update=true                  # 发现新版本后自动安装
 meshnet version          # 版本号，并检查是否有新版本
 ```
 
@@ -140,7 +142,9 @@ sudo MESH_ADMIN=你的用户名 bash install-server.sh --cdn mesh.example.com 80
 
 2. 在管理后台“版本”页创建同名版本，填写更新说明（每行一条），为各平台上传安装包（或填写 Release 里的下载地址作为外部地址），然后发布。勾选“重要更新”时客户端不能跳过这个版本。
 
-3. 发布后首页立即显示新版本；客户端最多 6 小时检查一次，桌面客户端会弹出更新对话框，`meshnet status` / `meshnet tui` 会提示。
+3. 发布后首页立即显示新版本；客户端最多 6 小时检查一次，桌面客户端会弹出更新对话框，`meshnet status` / `meshnet tui` 会提示。开启了自动更新（`meshnet set --auto-update=true` 或桌面客户端底部的“自动更新”）的设备会自动下载安装。
+
+   自动安装要求安装包是 `build.sh` 打出的 `.zip` / `.tar.gz`，并带有 SHA-256：上传的文件自动计算，使用外部下载链接时需要同时填写 SHA-256。后台服务替换程序后退出，由 systemd / launchd / Windows 服务管理器重新启动；桌面客户端替换自身后重新打开。
 
 公开接口：`GET /api/release/latest?platform=darwin-arm64`（检查更新）、`GET /api/releases`（版本列表）、`GET /download/latest/<平台>`（跳转到最新安装包；平台为 `darwin`、`windows-amd64`、`windows-arm64`、`linux-amd64`、`linux-arm64`）。
 
@@ -201,7 +205,7 @@ go test -race ./...
 - 只支持 IPv4 虚拟地址，子网路由也只支持 IPv4 网段。
 - 服务端数据保存在单个 SQLite 文件中，只能单实例运行。
 - 没有 Linux 桌面客户端；macOS / Windows 安装包没有代码签名。
-- 更新提示只负责下载，不会自动替换安装。
+- 自动更新只校验服务器提供的 SHA-256，安装包本身没有签名，请务必让服务器使用 HTTPS。Linux 只更新命令行客户端。
 
 ## 许可证
 

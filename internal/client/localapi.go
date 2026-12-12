@@ -69,6 +69,11 @@ type Status struct {
 	// 子网路由：本机申请转发的网段（已批准的在 Self.Routes 中）、是否使用其他设备转发的网段
 	AdvertiseRoutes []netip.Prefix `json:"advertise_routes"`
 	AcceptRoutes    bool           `json:"accept_routes"`
+	// 自动安装更新：是否开启、本进程能否安装（系统服务）、正在安装的版本、上次安装失败的原因
+	AutoUpdate   bool   `json:"auto_update"`
+	CanInstall   bool   `json:"can_install"`
+	Installing   string `json:"installing,omitempty"`
+	InstallError string `json:"install_error,omitempty"`
 }
 
 // RouteInfo 是对端转发的一个网段，以及本机是否在使用它。
@@ -310,6 +315,18 @@ func (c *LocalClient) SetPrefs(ctx context.Context, p Prefs) (*Status, error) {
 		return nil, err
 	}
 	return &st, nil
+}
+
+// InstallUpdate 让后台服务下载并安装最新版本，返回要安装的版本。
+// 安装在后台进行，完成后服务自动重启；进度见 Status 的 Installing / InstallError。
+func (c *LocalClient) InstallUpdate(ctx context.Context) (string, error) {
+	var r struct {
+		Version string `json:"version"`
+	}
+	if err := c.do(ctx, "POST", "/update/install", nil, &r); err != nil {
+		return "", err
+	}
+	return r.Version, nil
 }
 
 // Logout 注销本设备。

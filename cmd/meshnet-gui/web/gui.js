@@ -290,15 +290,27 @@ function renderApp(r) {
   $("#svc-old").hidden = !svcOld;
   if (svcOld) $("#svc-old-text").textContent = `后台服务还是 ${st.version}，窗口程序已经是 ${a.version}。`;
 
+  // 自动更新：只有后台服务（系统服务）能安装更新
+  const canAuto = !!(r.running && st && st.can_install);
+  $("#autoupdate-wrap").hidden = !canAuto;
+  if (canAuto && !autoBusy) $("#autoupdate").checked = !!st.auto_update;
+
   const u = a.update;
   $("#upd-banner").hidden = !u || a.prompt || $("#upd").open;
-  if (u) $("#upd-banner-text").textContent = `新版本 ${u.version} 可以下载` + (a.skipped ? "（已跳过）" : "");
+  if (u) $("#upd-banner-text").textContent = `新版本 ${u.version} 可以${installable(u) ? "安装" : "下载"}` + (a.skipped ? "（已跳过）" : "");
   if (u && a.prompt && updShowing !== u.version && !$("#upd").open) openUpdate(u, a.version);
   if (a.check_now) checkUpdate();
 }
 
+// installable 判断窗口程序能否自动安装 u（macOS / Windows，安装包带校验值）。
+const installable = (u) => !!(u && u.url && u.sha256 && (appOS === "darwin" || appOS === "windows"));
+let autoBusy = false;
+let installing = false;
+let updCurrent = null; // 更新对话框中显示的版本
+
 function openUpdate(u, current) {
   updShowing = u.version;
+  updCurrent = u;
   $("#upd-title").textContent = `MeshNet ${u.version} 可以更新了`;
   const bits = [`当前 ${current || "未知版本"}`];
   if (u.published_at) bits.push(fmtDate(u.published_at) + " 发布");
@@ -307,9 +319,14 @@ function openUpdate(u, current) {
   $("#upd-force").hidden = !u.force;
   const notes = (u.notes || "").split("\n").map((l) => l.replace(/^\s*[-*•·]\s*/, "").trim()).filter(Boolean);
   $("#upd-notes").replaceChildren(...notes.map((l) => h("li", null, l)));
-  $("#upd-how").textContent = u.url ? (HOW[appOS] || "") : "这个版本还没有适合本机的安装包，点“下载更新”打开下载页。";
+  if (installable(u)) {
+    $("#upd-how").textContent = "点“立即安装”会下载新版本、校验后替换，后台服务也一起更新，完成后 MeshNet 自动重新打开，连接只会中断几秒。";
+  } else {
+    $("#upd-how").textContent = u.url ? (HOW[appOS] || "") : "这个版本还没有适合本机的安装包，点“下载更新”打开下载页。";
+  }
   $("#upd-skip").hidden = !!u.force;
-  $("#upd-download").textContent = u.url ? "下载更新" : "打开下载页";
+  $("#upd-download").textContent = installable(u) ? "立即安装" : u.url ? "下载更新" : "打开下载页";
+  setInstalling(false);
   $("#upd").showModal();
   $("#upd-download").focus();
 }
@@ -325,9 +342,34 @@ function closeUpdate() {
   $("#upd-banner").hidden = false;
 }
 
-$("#upd-download").addEventListener("click", () => {
-  closeUpdate();
-  act(() => api("POST", "/update/download"), "已在浏览器中打开下载");
+function setInstalling(on) {
+  installing = on;
+  for (const id of ["#upd-download", "#upd-later", "#upd-skip"]) $(id).disabled = on;
+  if (on) $("#upd-download").textContent = "正在下载安装…";
+}
+
+$("#upd-download").addEventListener("click", async () => {
+  if (!installable(updCurrent)) {
+    closeUpdate();
+    act(() => api("POST", "/update/download"), "已在浏览器中打开下载");
+    return;
+  }
+  setInstalling(true);
+  try {
+    const r = await api("POST", "/update/install");
+    if (r.manual) {
+      setInstalling(false);
+      closeUpdate();
+      toast(`不能自动安装（${r.reason}），已在浏览器中打开下载`, true);
+      return;
+    }
+    $("#upd-how").textContent = "安装完成，MeshNet 正在重新打开…";
+    $("#upd-download").textContent = "正在重新打开…";
+  } catch (e) {
+    setInstalling(false);
+    $("#upd-download").textContent = "重试";
+    $("#upd-how").textContent = "安装失败：" + e.message;
+  }
 });
 $("#upd-later").addEventListener("click", () => {
   closeUpdate();
@@ -337,8 +379,12 @@ $("#upd-skip").addEventListener("click", () => {
   closeUpdate();
   act(() => api("POST", "/update/skip"), "已跳过这个版本，有更新的版本时会再提示");
 });
-// Esc 关闭等同于“稍后”
-$("#upd").addEventListener("cancel", () => {
+// Esc 关闭等同于“稍后”（安装中不能关闭）
+$("#upd").addEventListener("cancel", (e) => {
+  if (installing) {
+    e.preventDefault();
+    return;
+  }
   $("#upd-banner").hidden = false;
   api("POST", "/update/later").catch(() => {});
 });
@@ -391,6 +437,15 @@ $("#logout").addEventListener("click", () => {
 $("#panel").addEventListener("click", () => {
   const server = (last && last.status && last.status.server) || (last && last.server) || "";
   act(() => api("POST", "/open", { url: server.replace(/\/+$/, "") + "/user/" }));
+});
+$("#autoupdate").addEventListener("change", async (e) => {
+  autoBusy = true;
+  try {
+    await act(() => api("POST", "/autoupdate", { enabled: e.target.checked }),
+      e.target.checked ? "已开启自动更新：发现新版本后自动安装" : "已关闭自动更新");
+  } finally {
+    autoBusy = false;
+  }
 });
 $("#autostart").addEventListener("change", (e) => {
   act(() => api("POST", "/autostart", { enabled: e.target.checked }), e.target.checked ? "登录系统时会自动启动" : "已关闭自动启动");

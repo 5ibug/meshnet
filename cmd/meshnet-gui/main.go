@@ -16,6 +16,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -57,6 +58,23 @@ func main() {
 		}
 		return
 	}
+	// 自动更新后由旧进程启动：等旧进程退出后再运行（单实例）
+	showWindow := false
+	for i := 1; i < len(os.Args); i++ {
+		switch os.Args[i] {
+		case "--show":
+			showWindow = true
+		case "--wait-pid":
+			if i+1 < len(os.Args) {
+				if pid, err := strconv.Atoi(os.Args[i+1]); err == nil {
+					waitPID(pid)
+				}
+				i++
+			}
+		}
+	}
+	cleanupOld()
+
 	g := &gui{lc: &client.LocalClient{}}
 	web, _ := fs.Sub(webFS, "web")
 
@@ -116,7 +134,7 @@ func main() {
 	g.app.Event.OnApplicationEvent(events.Common.ApplicationStarted, func(*application.ApplicationEvent) {
 		go func() {
 			st, err := g.fetch()
-			if err != nil || st.State == "needs_login" || len(os.Args) > 1 && os.Args[1] == "--show" {
+			if err != nil || st.State == "needs_login" || showWindow {
 				g.show()
 			}
 			go g.upd.loop()
@@ -388,6 +406,29 @@ func (g *gui) routes(mux *http.ServeMux) {
 		if err != nil {
 			writeErr(w, err)
 			return
+		}
+		writeJSON(w, map[string]any{"status": st})
+	})
+	mux.HandleFunc("POST /api/autoupdate", func(w http.ResponseWriter, r *http.Request) {
+		var req struct {
+			Enabled bool `json:"enabled"`
+		}
+		if json.NewDecoder(r.Body).Decode(&req) != nil {
+			writeErr(w, errors.New("请求格式错误"))
+			return
+		}
+		ctx, cancel := context.WithTimeout(r.Context(), 15*time.Second)
+		defer cancel()
+		st, err := g.lc.SetPrefs(ctx, client.Prefs{AutoUpdate: &req.Enabled})
+		if err != nil {
+			writeErr(w, err)
+			return
+		}
+		g.mu.Lock()
+		g.st = st
+		g.mu.Unlock()
+		if req.Enabled {
+			go g.upd.autoInstall()
 		}
 		writeJSON(w, map[string]any{"status": st})
 	})
