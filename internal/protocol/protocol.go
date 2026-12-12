@@ -109,7 +109,9 @@ type NetMap struct {
 type ReportRequest struct {
 	Endpoints []netip.AddrPort `json:"endpoints"`
 	// NAT 描述本机 NAT 类型探测结果："none"（本机有公网 IP）、"easy"（端口不随目标变化）、"hard"（对称型）或空（未知）。
-	NAT   string       `json:"nat,omitempty"`
+	NAT string `json:"nat,omitempty"`
+	// IPv6 为 true 表示本机 IPv6 能连通公网（经 IPv6 询问 STUN 成功）。
+	IPv6  bool         `json:"ipv6,omitempty"`
 	Peers []PeerStatus `json:"peers,omitempty"`
 	// PortMap 是路由器端口映射（如 "UPnP 1.2.3.4:41700"），没有时为空。
 	PortMap string `json:"portmap,omitempty"`

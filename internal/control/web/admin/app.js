@@ -218,7 +218,7 @@ function drawTopology(devs) {
     const p = pos.get(d.id);
     const tip = [`${d.name}（${osName(d.os)}）`, `账号 ${d.user}`, `虚拟 IP ${d.ip}`,
       d.online ? "在线" : "离线，最后在线 " + fmtAgo(d.last_seen)];
-    if (d.nat) tip.push("NAT " + natName(d.nat));
+    if (d.nat) tip.push("NAT " + natName(d.nat) + (d.ipv6 ? "，IPv6 可用" : ""));
     if (d.endpoints.length) tip.push("候选地址 " + d.endpoints.join(", "));
     nodesG.append(s("circle", { cx: p.x, cy: p.y, r: 7, class: d.online ? "n-on" : "n-off" },
       s("title", null, tip.join("\n"))));
@@ -277,7 +277,7 @@ function deviceRow(d) {
       p.loss_pct >= 1 ? `  丢包 ${Math.round(p.loss_pct)}%` : "",
       p.copies > 1 ? `  ×${p.copies} 发包` : "")));
 
-  if (d.online && d.nat) via = h("div", null, via, h("span", { class: "cell-sub" }, "NAT：" + natName(d.nat) + (d.portmap ? "，端口映射 " + d.portmap : "")));
+  if (d.online && d.nat) via = h("div", null, via, h("span", { class: "cell-sub" }, "NAT：" + natName(d.nat) + (d.ipv6 ? "，IPv6 可用" : "") + (d.portmap ? "，端口映射 " + d.portmap : "")));
 
   return h("tr", null,
     h("td", null, d.name, h("span", { class: "cell-sub" }, [osName(d.os), d.dns_name, d.version && "v" + d.version].filter(Boolean).join("  ·  "))),

@@ -715,6 +715,7 @@ func (s *Server) Close() error {
 type deviceReport struct {
 	Endpoints []netip.AddrPort
 	NAT       string
+	IPv6      bool
 	PortMap   string
 	Version   string
 	Peers     []protocol.PeerStatus
@@ -727,8 +728,8 @@ func (s *Server) handleReport(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, "请求格式错误")
 		return
 	}
-	if len(req.Endpoints) > 16 {
-		req.Endpoints = req.Endpoints[:16]
+	if len(req.Endpoints) > 24 {
+		req.Endpoints = req.Endpoints[:24]
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -741,7 +742,7 @@ func (s *Server) handleReport(w http.ResponseWriter, r *http.Request) {
 		s.reports = map[key.Public]*deviceReport{}
 	}
 	old := s.reports[d.NodeKey]
-	s.reports[d.NodeKey] = &deviceReport{Endpoints: req.Endpoints, NAT: req.NAT, PortMap: req.PortMap, Version: req.Version, Peers: req.Peers, Time: time.Now()}
+	s.reports[d.NodeKey] = &deviceReport{Endpoints: req.Endpoints, NAT: req.NAT, IPv6: req.IPv6, PortMap: req.PortMap, Version: req.Version, Peers: req.Peers, Time: time.Now()}
 	d.LastSeen = time.Now()
 	// 候选地址变化才需要通知其他设备（连接方式变化只用于后台展示）
 	if old == nil || !sameAddrs(old.Endpoints, req.Endpoints) {

@@ -383,7 +383,7 @@ func (e *engine) reportLoop(ctx context.Context, st *State, trigger <-chan struc
 	var last []byte
 	var lastAt time.Time
 	report := func() {
-		req := protocol.ReportRequest{Endpoints: e.ms.Endpoints(), NAT: e.ms.NAT(), Peers: e.ms.PeerStatus(), PortMap: e.ms.PortMap(), Version: e.status.version}
+		req := protocol.ReportRequest{Endpoints: e.ms.Endpoints(), NAT: e.ms.NAT(), IPv6: e.ms.IPv6(), Peers: e.ms.PeerStatus(), PortMap: e.ms.PortMap(), Version: e.status.version}
 		if req.Endpoints == nil {
 			req.Endpoints = []netip.AddrPort{}
 		}
@@ -400,7 +400,7 @@ func (e *engine) reportLoop(ctx context.Context, st *State, trigger <-chan struc
 			return
 		}
 		if !bytes.Equal(b, last) && e.opts.Verbose {
-			e.opts.logf("本机候选地址: %v（NAT: %s）", req.Endpoints, natName(req.NAT))
+			e.opts.logf("本机候选地址: %v（NAT: %s，IPv6: %s）", req.Endpoints, natName(req.NAT), ipv6Name(req.IPv6))
 		}
 		last, lastAt = b, time.Now()
 	}
@@ -470,6 +470,13 @@ func natName(s string) string {
 		return "对称型，难打洞"
 	}
 	return "未知"
+}
+
+func ipv6Name(ok bool) string {
+	if ok {
+		return "可用"
+	}
+	return "不可用"
 }
 
 type peerConf struct {

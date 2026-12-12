@@ -112,3 +112,36 @@ func parseAddr(v []byte, xor bool, cookieAndTx []byte) (netip.AddrPort, bool) {
 	}
 	return netip.AddrPortFrom(a.Unmap(), port), true
 }
+
+// IsRequest 判断是否为 Binding 请求。
+func IsRequest(b []byte) bool {
+	return len(b) >= headerLen &&
+		binary.BigEndian.Uint16(b[0:]) == bindingReq &&
+		binary.BigEndian.Uint32(b[4:]) == magicCookie
+}
+
+// Response 构造对请求 req 的 Binding 成功响应，告知对方的地址 addr（XOR-MAPPED-ADDRESS，支持 IPv4 / IPv6）。
+// req 不是合法的 Binding 请求时返回 nil。
+func Response(req []byte, addr netip.AddrPort) []byte {
+	if !IsRequest(req) {
+		return nil
+	}
+	ip := addr.Addr().Unmap()
+	family, raw := byte(1), ip.AsSlice()
+	if ip.Is6() {
+		family = 2
+	}
+	b := make([]byte, headerLen, headerLen+8+len(raw))
+	binary.BigEndian.PutUint16(b[0:], bindingResp)
+	binary.BigEndian.PutUint16(b[2:], uint16(8+len(raw)))
+	copy(b[4:20], req[4:20]) // magic cookie + 事务 ID
+	attr := make([]byte, 8+len(raw))
+	binary.BigEndian.PutUint16(attr[0:], attrXorMapped)
+	binary.BigEndian.PutUint16(attr[2:], uint16(4+len(raw)))
+	attr[5] = family
+	binary.BigEndian.PutUint16(attr[6:], addr.Port()^uint16(magicCookie>>16))
+	for i := range raw {
+		attr[8+i] = raw[i] ^ b[4+i]
+	}
+	return append(b, attr...)
+}

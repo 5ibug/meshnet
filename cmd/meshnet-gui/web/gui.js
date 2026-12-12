@@ -155,6 +155,7 @@ function render(r) {
   const facts = [
     ["中继", st.relay_connected ? "已连接" : "未连接", !st.relay_connected],
     ["NAT", NAT[st.nat] || "探测中"],
+    ["IPv6", st.ipv6 ? "可用" : "不可用"],
   ];
   if (st.portmap) facts.push(["端口映射", st.portmap]);
   $("#facts").replaceChildren(...facts.flatMap(([k, v, bad]) => [h("dt", null, k), h("dd", { class: bad ? "bad" : null }, v)]));

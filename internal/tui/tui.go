@@ -320,6 +320,9 @@ func (m *model) header() string {
 	if st.ListenPort != 0 {
 		info = append(info, fmt.Sprintf("P2P UDP %d", st.ListenPort))
 		info = append(info, "NAT "+natName(st.NAT))
+		if st.IPv6 {
+			info = append(info, "IPv6 可用")
+		}
 	}
 	if st.PortMap != "" {
 		info = append(info, "端口映射 "+st.PortMap)

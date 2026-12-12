@@ -260,6 +260,7 @@ type adminDevice struct {
 	Created       time.Time   `json:"created"`
 	Endpoints     []string    `json:"endpoints"`
 	NAT           string      `json:"nat,omitempty"`
+	IPv6          bool        `json:"ipv6,omitempty"`
 	PortMap       string      `json:"portmap,omitempty"`
 	Version       string      `json:"version,omitempty"`
 	DNSName       string      `json:"dns_name,omitempty"`
@@ -287,7 +288,7 @@ func (s *Server) adminDevicesLocked() []adminDevice {
 			for _, ep := range rep.Endpoints {
 				ad.Endpoints = append(ad.Endpoints, ep.String())
 			}
-			ad.NAT, ad.PortMap, ad.Version = rep.NAT, rep.PortMap, rep.Version
+			ad.NAT, ad.IPv6, ad.PortMap, ad.Version = rep.NAT, rep.IPv6, rep.PortMap, rep.Version
 			for _, ps := range rep.Peers {
 				pd := byKey[ps.NodeKey]
 				if pd == nil {

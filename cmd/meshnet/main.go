@@ -449,7 +449,11 @@ func printStatus(s *client.Status) {
 		if s.PortMap != "" {
 			pm = "，端口映射 " + s.PortMap
 		}
-		fmt.Printf("P2P    UDP %d，NAT：%s%s\n", s.ListenPort, natName(s.NAT), pm)
+		v6 := "不可用"
+		if s.IPv6 {
+			v6 = "可用"
+		}
+		fmt.Printf("P2P    UDP %d，NAT：%s，IPv6：%s%s\n", s.ListenPort, natName(s.NAT), v6, pm)
 	}
 	if len(s.Peers) == 0 {
 		fmt.Println("\n同账号下还没有其他设备。")

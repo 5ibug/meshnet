@@ -235,7 +235,7 @@ function deviceRow(d) {
       p.direct && p.latency_ms ? `  ${Math.round(p.latency_ms)} ms` : "",
       p.loss_pct >= 1 ? `  丢包 ${Math.round(p.loss_pct)}%` : "")));
 
-  if (d.online && d.nat) via = h("div", null, via, h("span", { class: "cell-sub" }, "NAT：" + natName(d.nat) + (d.portmap ? "，端口映射 " + d.portmap : "")));
+  if (d.online && d.nat) via = h("div", null, via, h("span", { class: "cell-sub" }, "NAT：" + natName(d.nat) + (d.ipv6 ? "，IPv6 可用" : "") + (d.portmap ? "，端口映射 " + d.portmap : "")));
 
   return h("tr", null,
     h("td", null, d.name, h("span", { class: "cell-sub" }, osName(d.os) + (d.dns_name ? "  ·  " + d.dns_name : ""))),

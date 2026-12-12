@@ -36,6 +36,7 @@ import (
 const DefaultPort = 41700
 
 // DefaultSTUNServers 优先使用国内可访问的公共 STUN 服务。
+// 每个服务器都会分别用 IPv4 和 IPv6 询问（没有 IPv6 地址的服务器只问 IPv4）。
 var DefaultSTUNServers = []string{
 	"stun.miwifi.com:3478",
 	"stun.chat.bilibili.com:3478",
@@ -55,14 +56,17 @@ const (
 	probeLossTimeout  = 2 * time.Second // 质量统计中，多久收不到 Pong 记为丢失
 	learnedTTL        = 2 * time.Minute
 	observedTTL       = 10 * time.Minute
-	maxEndpoints      = 16
+	maxEndpoints      = 24 // 与控制面保存的上限一致
 	maxCandidates     = 32
+	maxLocalV6        = 8 // IPv6 全局地址最多取几个（同一网卡常有稳定地址 + 若干临时地址）
 )
 
-// 默认不作为候选地址的网段：代理软件的 fake-ip 网段、运营商级 NAT / Tailscale 网段。
+// 默认不作为候选地址的网段：代理软件的 fake-ip 网段、运营商级 NAT / Tailscale 网段、
+// IPv6 唯一本地地址（ULA，代理软件的 TUN 网卡和 fake-ip 也常用这一段）。
 var defaultExcludes = []netip.Prefix{
 	netip.MustParsePrefix("198.18.0.0/15"),
 	netip.MustParsePrefix("100.64.0.0/10"),
+	netip.MustParsePrefix("fc00::/7"),
 }
 
 type Options struct {
@@ -105,8 +109,9 @@ type Conn struct {
 	peers       map[key.Public]*peer
 	byAddr      map[netip.AddrPort]key.Public // 已通过 disco 验证的地址 → 对端
 	localEPs    []netip.AddrPort
-	stunEPs     []netip.AddrPort
+	stunEPs     []netip.AddrPort // STUN 看到的公网地址（IPv4 与 IPv6）
 	nat         string
+	ipv6        bool                         // 经 IPv6 询问 STUN 成功：本机 IPv6 能连通公网
 	observed    map[netip.AddrPort]time.Time // 对端 Pong 告诉我们的"本机公网地址"
 	boundIf     int                          // 绑定的物理网卡（0 表示未绑定）
 	stunPending map[stun.TxID]chan netip.AddrPort
@@ -771,11 +776,19 @@ func (c *Conn) Endpoints() []netip.AddrPort {
 	return c.endpointsLocked()
 }
 
-// NAT 返回 NAT 类型探测结果。
+// NAT 返回 NAT 类型探测结果（只看 IPv4）。
 func (c *Conn) NAT() string {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	return c.nat
+}
+
+// IPv6 返回本机 IPv6 是否能连通公网（经 IPv6 向 STUN 服务器询问成功）。
+// 两端都有可用的 IPv6 时，通常不需要打洞就能直连。
+func (c *Conn) IPv6() bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.ipv6
 }
 
 func (c *Conn) endpointsLocked() []netip.AddrPort {
@@ -826,21 +839,26 @@ func (c *Conn) UpdateEndpoints(ctx context.Context) bool {
 			pmEP, pmDesc = m.External, m.String()
 		}
 	}()
-	var mapped []netip.AddrPort
+	var mapped4, mapped6 []netip.AddrPort
 	if !c.opts.DisableSTUN && len(c.opts.STUNServers) > 0 {
-		mapped = c.stunProbe(ctx, resolver, c.opts.STUNServers)
+		mapped4, mapped6 = c.stunProbe(ctx, resolver, c.opts.STUNServers)
 	}
 	<-pmDone
-	nat := classifyNAT(mapped, local)
+	nat := classifyNAT(mapped4, local)
 	var uniq []netip.AddrPort
-	for _, a := range mapped {
-		if !slices.Contains(uniq, a) && c.usableAddr(a.Addr()) {
+	ipv6 := false
+	for _, a := range slices.Concat(mapped4, mapped6) {
+		if !c.usableAddr(a.Addr()) {
+			continue
+		}
+		ipv6 = ipv6 || a.Addr().Is6()
+		if !slices.Contains(uniq, a) {
 			uniq = append(uniq, a)
 		}
 	}
 	c.mu.Lock()
-	changed := !slices.Equal(local, c.localEPs) || !slices.Equal(uniq, c.stunEPs) || nat != c.nat || pmEP != c.pmEP
-	c.localEPs, c.stunEPs, c.nat = local, uniq, nat
+	changed := !slices.Equal(local, c.localEPs) || !slices.Equal(uniq, c.stunEPs) || nat != c.nat || pmEP != c.pmEP || ipv6 != c.ipv6
+	c.localEPs, c.stunEPs, c.nat, c.ipv6 = local, uniq, nat, ipv6
 	c.pmEP, c.pmDesc = pmEP, pmDesc
 	if nat == "hard" {
 		clear(c.observed)
@@ -891,8 +909,10 @@ func (c *Conn) localAddrs() []netip.AddrPort {
 			ap := netip.AddrPortFrom(ip, c.port)
 			if ip.Is4() {
 				v4 = append(v4, ap)
-			} else if ip.IsGlobalUnicast() && !ip.IsPrivate() && len(v6) < 4 {
-				// IPv6 只取全局地址：很多网络 IPv6 无需打洞即可直连
+			} else if ip.IsGlobalUnicast() && !ip.IsPrivate() && len(v6) < maxLocalV6 {
+				// IPv6 只取全局地址：很多网络 IPv6 无需打洞即可直连。
+				// 稳定地址和临时（隐私）地址都要：系统向外发包时通常用临时地址作源地址，
+				// 对方的防火墙只放行来自这个地址的回包，双方都得知道它才能打通。
 				v6 = append(v6, ap)
 			}
 		}
@@ -961,27 +981,34 @@ func (c *Conn) handleSTUN(b []byte) {
 	}
 }
 
-// stunProbe 并发询问多个 STUN 服务器，返回各自看到的映射地址（只用 IPv4）。
-func (c *Conn) stunProbe(ctx context.Context, resolver *net.Resolver, servers []string) []netip.AddrPort {
+// stunProbe 并发地分别经 IPv4、IPv6 询问多个 STUN 服务器，返回各自看到的映射地址。
+func (c *Conn) stunProbe(ctx context.Context, resolver *net.Resolver, servers []string) (v4, v6 []netip.AddrPort) {
 	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
 	defer cancel()
 	var mu sync.Mutex
-	var out []netip.AddrPort
 	var wg sync.WaitGroup
 	for _, s := range servers {
-		wg.Go(func() {
-			if a, ok := c.stunOne(ctx, resolver, s); ok {
+		for _, network := range []string{"ip4", "ip6"} {
+			wg.Go(func() {
+				a, ok := c.stunOne(ctx, resolver, s, network)
+				if !ok {
+					return
+				}
 				mu.Lock()
-				out = append(out, a)
-				mu.Unlock()
-			}
-		})
+				defer mu.Unlock()
+				if a.Addr().Is4() {
+					v4 = append(v4, a)
+				} else {
+					v6 = append(v6, a)
+				}
+			})
+		}
 	}
 	wg.Wait()
-	return out
+	return v4, v6
 }
 
-func (c *Conn) stunOne(ctx context.Context, resolver *net.Resolver, server string) (netip.AddrPort, bool) {
+func (c *Conn) stunOne(ctx context.Context, resolver *net.Resolver, server, network string) (netip.AddrPort, bool) {
 	host, portStr, err := net.SplitHostPort(server)
 	if err != nil {
 		return netip.AddrPort{}, false
@@ -990,11 +1017,24 @@ func (c *Conn) stunOne(ctx context.Context, resolver *net.Resolver, server strin
 	if err != nil {
 		return netip.AddrPort{}, false
 	}
-	ips, err := resolver.LookupNetIP(ctx, "ip4", host)
-	if err != nil || len(ips) == 0 {
-		return netip.AddrPort{}, false
+	var dstIP netip.Addr
+	if ip, err := netip.ParseAddr(host); err == nil {
+		// 直接写 IP 的服务器只按它本身的协议询问一次
+		if ip = ip.Unmap(); ip.Is4() != (network == "ip4") {
+			return netip.AddrPort{}, false
+		}
+		dstIP = ip
+	} else {
+		ips, err := resolver.LookupNetIP(ctx, network, host)
+		if err != nil || len(ips) == 0 {
+			return netip.AddrPort{}, false
+		}
+		dstIP = ips[0].Unmap()
+		if dstIP.Is4() != (network == "ip4") {
+			return netip.AddrPort{}, false
+		}
 	}
-	dst := netip.AddrPortFrom(ips[0].Unmap(), uint16(port))
+	dst := netip.AddrPortFrom(dstIP, uint16(port))
 	if !c.usableAddr(dst.Addr()) {
 		return netip.AddrPort{}, false // 解析到 fake-ip（本机开了代理），结果没有意义
 	}

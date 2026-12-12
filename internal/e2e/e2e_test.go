@@ -139,6 +139,13 @@ func (n *testNode) enableDirect() *testNode {
 	return n
 }
 
+// enableDirect6 与 enableDirect 相同，但只在 IPv6 回环地址上监听。
+func (n *testNode) enableDirect6() *testNode {
+	n.enableDirect()
+	n.opts.ListenAddr = "[::1]:0"
+	return n
+}
+
 func (n *testNode) conn() *magicsock.Conn {
 	n.mu.Lock()
 	defer n.mu.Unlock()
@@ -515,6 +522,62 @@ func TestMeshDirect(t *testing.T) {
 	start = time.Now()
 	waitPath(t, a, bKey, dst, true, 40*time.Second)
 	t.Logf("网络恢复后 %v 重新直连", time.Since(start).Round(time.Millisecond))
+}
+
+// IPv6：两端只有 IPv6 地址时也能直连，数据不经过中继。
+func TestMeshDirectIPv6(t *testing.T) {
+	if pc, err := net.ListenPacket("udp", "[::1]:0"); err != nil {
+		t.Skipf("本机没有 IPv6 回环地址: %v", err)
+	} else {
+		pc.Close()
+	}
+	var finished atomic.Bool
+	logf := func(f string, a ...any) {
+		if !finished.Load() {
+			t.Logf(f, a...)
+		}
+	}
+	defer finished.Store(true)
+
+	srv := newControl(t, logf, "erin", "erinpass")
+	ts := httptest.NewServer(srv)
+	defer ts.Close()
+	a := newNode(t, ts.URL, "erin", "erinpass", "v6a", logf).enableDirect6()
+	b := newNode(t, ts.URL, "erin", "erinpass", "v6b", logf).enableDirect6()
+	a.start()
+	b.start()
+	defer a.stop()
+	defer b.stop()
+
+	nm := a.waitFor("v6b 上线并上报 IPv6 候选地址", func(nm *protocol.NetMap) bool {
+		for _, p := range nm.Peers {
+			if p.Name == "v6b" && p.Online && len(p.Endpoints) > 0 && p.Endpoints[0].Addr().Is6() {
+				return true
+			}
+		}
+		return false
+	})
+	b.waitFor("v6a 上线", peerOnline("v6a"))
+	bKey := peerKey(nm, "v6b")
+	bIP := peerIP(nm, "v6b")
+	ln := echoServer(t, b.netstack(), bIP, 7300)
+	defer ln.Close()
+	dst := netip.AddrPortFrom(bIP, 7300)
+
+	waitPath(t, a, bKey, dst, true, 10*time.Second)
+	addr, lat, _ := a.conn().Path(bKey)
+	if !addr.Addr().Is6() {
+		t.Fatalf("直连地址应为 IPv6，实际 %v", addr)
+	}
+	t.Logf("IPv6 直连：经 %v，延迟 %v", addr, lat)
+
+	aKey := peerKey(b.waitFor("v6a 在线", peerOnline("v6a")), "v6a")
+	before := srv.RelayStats()[aKey]
+	roundTrip(t, a.netstack(), dst, 1<<20)
+	after := srv.RelayStats()[aKey]
+	if relayed := (after.BytesSent - before.BytesSent) + (after.BytesReceived - before.BytesReceived); relayed > 32<<10 {
+		t.Fatalf("已经 IPv6 直连，但仍有 %d 字节经过中继", relayed)
+	}
 }
 
 func peerCopies(n *testNode, k key.Public) int {

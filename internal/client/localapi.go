@@ -55,6 +55,7 @@ type Status struct {
 	Prefix         netip.Prefix  `json:"prefix"`
 	RelayConnected bool          `json:"relay_connected"`
 	NAT            string        `json:"nat,omitempty"`
+	IPv6           bool          `json:"ipv6,omitempty"` // 本机 IPv6 能连通公网
 	PortMap        string        `json:"portmap,omitempty"`
 	DNSName        string        `json:"dns_name,omitempty"`  // 本机的 MagicDNS 域名
 	MagicDNS       string        `json:"magic_dns,omitempty"` // MagicDNS 服务器地址
@@ -111,6 +112,7 @@ func (e *engine) Status() *Status {
 	out.Server, out.User = st.Server, st.User
 	out.RelayConnected = e.rc.Connected()
 	out.NAT = e.ms.NAT()
+	out.IPv6 = e.ms.IPv6()
 	out.PortMap = e.ms.PortMap()
 	out.ListenPort = int(e.ms.Port())
 	out.Endpoints = []string{}

@@ -45,3 +45,21 @@ func TestParseResponse(t *testing.T) {
 		t.Fatal("WireGuard 包被误判为 STUN")
 	}
 }
+
+func TestResponseRoundTrip(t *testing.T) {
+	for _, s := range []string{"203.0.113.9:54321", "[2001:db8::1234]:41700"} {
+		want := netip.MustParseAddrPort(s)
+		tx, req := Request()
+		if !IsRequest(req) {
+			t.Fatal("未识别请求")
+		}
+		resp := Response(req, want)
+		gotTx, got, err := ParseResponse(resp)
+		if err != nil || gotTx != tx || got != want {
+			t.Fatalf("%s: got %v %v", s, got, err)
+		}
+	}
+	if Response([]byte("not stun"), netip.MustParseAddrPort("1.2.3.4:5")) != nil {
+		t.Fatal("非请求应返回 nil")
+	}
+}
