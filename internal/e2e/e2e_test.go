@@ -16,15 +16,18 @@ import (
 	"net/netip"
 	"os"
 	"path/filepath"
+	"reflect"
 	"runtime"
 	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
+	"unsafe"
 
 	"golang.org/x/net/dns/dnsmessage"
 	"golang.zx2c4.com/wireguard/tun"
 	"golang.zx2c4.com/wireguard/tun/netstack"
+	"gvisor.dev/gvisor/pkg/tcpip/stack"
 
 	"github.com/5ibug/meshnet/internal/client"
 	"github.com/5ibug/meshnet/internal/control"
@@ -112,7 +115,10 @@ func newNode(t *testing.T, serverURL, user, password, name string, logf func(str
 			n.mu.Lock()
 			n.net = tnet
 			n.mu.Unlock()
-			return tdev, err
+			if err != nil {
+				return nil, err
+			}
+			return newSafeTUN(tdev, tnet), nil
 		},
 		OnNetMap: func(nm *protocol.NetMap) {
 			n.mu.Lock()
@@ -695,4 +701,55 @@ func TestMeshDirectFallback(t *testing.T) {
 	if _, _, direct := a.conn().Path(peerKey(nm, "old-client")); direct {
 		t.Fatal("对端不支持直连，却显示为直连")
 	}
+}
+
+// safeTUN 包装 netstack 的虚拟网卡。netstack 的 Close 没有等 gVisor 的协程退出就关闭了发包通道，
+// TCP 协程随后发 RST 时偶尔会 "send on closed channel"（上游问题）。
+// 这里先关闭协议栈并等它的协程全部退出（期间把发出的包读掉，免得阻塞），再关闭网卡。
+type safeTUN struct {
+	tun.Device
+	stack  *stack.Stack
+	closed atomic.Bool
+	once   sync.Once
+}
+
+func newSafeTUN(dev tun.Device, tnet *netstack.Net) *safeTUN {
+	// netstack 没有导出协议栈：测试中用反射取出（字段 stack *stack.Stack）
+	f := reflect.ValueOf(tnet).Elem().FieldByName("stack")
+	return &safeTUN{Device: dev, stack: (*stack.Stack)(unsafe.Pointer(f.Pointer()))}
+}
+
+func (t *safeTUN) Read(bufs [][]byte, sizes []int, offset int) (int, error) {
+	if t.closed.Load() {
+		return 0, os.ErrClosed
+	}
+	return t.Device.Read(bufs, sizes, offset)
+}
+
+func (t *safeTUN) Write(bufs [][]byte, offset int) (int, error) {
+	if t.closed.Load() {
+		return 0, os.ErrClosed
+	}
+	return t.Device.Write(bufs, offset)
+}
+
+func (t *safeTUN) Close() error {
+	t.once.Do(func() {
+		t.closed.Store(true)
+		drained := make(chan struct{})
+		go func() {
+			defer close(drained)
+			bufs, sizes := [][]byte{make([]byte, 65535)}, []int{0}
+			for {
+				if _, err := t.Device.Read(bufs, sizes, 0); err != nil {
+					return
+				}
+			}
+		}()
+		t.stack.Close()
+		t.stack.Wait()
+		t.Device.Close()
+		<-drained
+	})
+	return nil
 }

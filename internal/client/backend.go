@@ -38,6 +38,8 @@ type Backend struct {
 	wake      chan struct{}
 	token     string // 本地接口令牌（TCP 监听时使用）
 	upd       *update.Info
+
+	paused int // 大于 0 时不自动连接（注销过程中：令牌还没清除，不能让连接循环立即重连）
 }
 
 // AuthPrompt 是浏览器授权登录需要用户完成的操作。
@@ -88,6 +90,7 @@ func (b *Backend) Run(ctx context.Context) error {
 				waitingLogged = true
 			}
 		case st.Disconnected:
+		case b.isPaused():
 		default:
 			run, waitingLogged = true, false
 		}
@@ -123,6 +126,25 @@ func (b *Backend) Run(ctx context.Context) error {
 		case <-b.wake:
 		case <-time.After(retryInterval):
 		}
+	}
+}
+
+func (b *Backend) isPaused() bool {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.paused > 0
+}
+
+// pause 暂停自动连接，返回恢复的函数。
+func (b *Backend) pause() (resume func()) {
+	b.mu.Lock()
+	b.paused++
+	b.mu.Unlock()
+	return func() {
+		b.mu.Lock()
+		b.paused--
+		b.mu.Unlock()
+		b.poke()
 	}
 }
 
@@ -329,6 +351,7 @@ func (b *Backend) Logout(ctx context.Context) error {
 		b.authStop()
 	}
 	b.mu.Unlock()
+	defer b.pause()()
 	b.stopRun()
 	st, err := LoadState(b.o.StatePath)
 	if err != nil {
