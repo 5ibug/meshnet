@@ -25,7 +25,7 @@ jobs:
           file="$(tr -d '[:space:]' < VERSION)"
           tag="${GITHUB_REF_NAME#v}"
           if [ "$file" != "$tag" ]; then
-            echo "::error::标签 $GITHUB_REF_NAME 与 VERSION 文件（$file）不一致"
+            echo "::error::标签 $GITHUB_REF_NAME 与 VERSION 文件（${file}）不一致"
             exit 1
           fi
           echo "version=$file" >> "$GITHUB_OUTPUT"

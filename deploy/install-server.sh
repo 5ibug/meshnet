@@ -85,7 +85,7 @@ fi
 [[ -n "$ADMINS" ]] && ARGS="$ARGS -admin $ADMINS"
 cat > /etc/meshcontrol.env <<EOF
 # MeshNet 服务端参数，修改后执行 systemctl restart meshcontrol 生效
-# 域名: $DOMAIN（模式: ${MODE#--}）
+# 域名: ${DOMAIN}（模式: ${MODE#--}）
 # -admin 指定的账号可以登录 /admin/ 管理后台；是否开放注册在管理后台"设置"页修改
 ARGS=$ARGS -signup=$SIGNUP -prefix 10.88.0.0/16
 EOF
@@ -162,7 +162,7 @@ if [[ "$MODE" == "--cdn" ]]; then
 fi
 echo
 if [[ -n "$ADMINS" ]]; then
-  echo "管理后台：https://$DOMAIN/admin/（管理员：$ADMINS）"
+  echo "管理后台：https://$DOMAIN/admin/（管理员：${ADMINS}）"
 else
   echo "管理后台：未指定管理员。用 MESH_ADMIN=你的用户名 重新运行本脚本即可开启"
 fi

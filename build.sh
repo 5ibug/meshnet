@@ -30,7 +30,7 @@ if [[ ${#targets[@]} -eq 0 ]]; then
   targets=(server linux macos windows)
 fi
 for t in "${targets[@]}"; do
-  case $t in server|linux|macos|windows) ;; *) echo "未知目标：$t（可选 server linux macos windows）" >&2; exit 2 ;; esac
+  case $t in server|linux|macos|windows) ;; *) echo "未知目标：${t}（可选 server linux macos windows）" >&2; exit 2 ;; esac
 done
 want() { [[ " ${targets[*]} " == *" $1 "* ]]; }
 
@@ -132,5 +132,5 @@ if want windows; then
 fi
 
 rm -rf dist/.tmp
-echo "==> 完成（版本 $VERSION）"
+echo "==> 完成（版本 ${VERSION}）"
 ls -lh dist/*.tar.gz dist/*.zip 2>/dev/null || true
