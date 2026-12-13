@@ -482,6 +482,9 @@ func connText(p client.PeerInfo) (string, lipgloss.Style) {
 		if p.LAN {
 			name = "局域网直连"
 		}
+		if p.Idle {
+			return "空闲（上次" + name + "）", sMuted
+		}
 		s := fmt.Sprintf("%s %.1f ms", name, p.LatencyMs)
 		if p.LossPct >= 1 {
 			s += fmt.Sprintf(" 丢包 %.0f%%", p.LossPct)

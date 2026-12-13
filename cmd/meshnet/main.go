@@ -684,6 +684,9 @@ func printStatus(s *client.Status) {
 				name = "局域网直连"
 			}
 			conn = fmt.Sprintf("%s %s  %.1f ms", name, p.Addr, p.LatencyMs)
+			if p.Idle {
+				conn = fmt.Sprintf("空闲（上次%s %s）", name, p.Addr)
+			}
 			if p.LossPct >= 1 {
 				conn += fmt.Sprintf("  丢包 %.0f%%", p.LossPct)
 			}

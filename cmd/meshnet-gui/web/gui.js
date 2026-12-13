@@ -256,7 +256,9 @@ $("#clear-filters").addEventListener("click", () => {
 
 function peerRow(p) {
   let via;
-  if (p.path === "direct") {
+  if (p.path === "direct" && p.idle) {
+    via = h("span", { class: "via idle", title: "一段时间没有流量，暂停探测，有流量时立即恢复" }, "空闲");
+  } else if (p.path === "direct") {
     via = h("span", { class: "via direct", title: (p.addr || "") + (p.lan ? "（同一局域网）" : "") }, p.lan ? "局域网直连" : "直连");
   } else if (p.path === "relay") {
     via = h("span", { class: "via relay", title: p.addr ? `直连 ${p.addr} 丢包过多，暂走中继` : "经服务器中继" }, "中继");
@@ -281,7 +283,8 @@ function peerRow(p) {
       h("span", { class: "tx", title: "发送", "aria-label": "发送 " + fmtBytes(p.tx_bytes) }, icon("arrow"), fmtBytes(p.tx_bytes)),
     ] : fmtAgo(p.last_seen)),
     h("div", { class: "via-cell" }, via,
-      p.path === "direct" && p.latency_ms ? h("small", null, p.latency_ms.toFixed(1) + " ms") : null,
+      p.path === "direct" && p.idle ? h("small", null, "上次" + (p.lan ? "局域网直连" : "直连")) : null,
+      p.path === "direct" && !p.idle && p.latency_ms ? h("small", null, p.latency_ms.toFixed(1) + " ms") : null,
       p.loss_pct >= 1 ? h("small", null, "丢包 " + Math.round(p.loss_pct) + "%") : null));
 }
 

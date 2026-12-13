@@ -12,6 +12,7 @@
 .pill::before, .via::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: currentColor; }
 .pill.on, .direct { color: var(--direct); background: var(--green-bg); }
 .pill.wait, .relay { color: var(--relay); background: var(--amber-bg); }
+.via.idle { color: var(--muted); background: var(--bg); }
 .pill.bad { color: var(--danger); background: var(--red-bg); }
 .account {
   display: flex; gap: 6px; align-items: center; margin-left: auto; min-width: 0; color: var(--ink-2);

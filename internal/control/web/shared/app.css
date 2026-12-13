@@ -218,6 +218,8 @@ input:not([type=checkbox]):focus, select:focus, textarea:focus {
 .link-badge .link-label { fill: var(--direct); font-size: 12px; font-weight: 600; }
 .link-badge.relay rect { fill: #fff7e8; stroke: #f1c17e; }
 .link-badge.relay .link-label { fill: var(--relay); }
+.link-badge.idle rect { fill: #f3f5f9; stroke: #c9d1de; }
+.link-badge.idle .link-label { fill: var(--muted); }
 .n-on { fill: var(--blue); stroke: #dce8ff; stroke-width: 5; }
 .n-off { fill: white; stroke: var(--off); stroke-width: 2; }
 .topo-node:hover .n-on { fill: var(--blue-dark); stroke: #c1d5ff; }
@@ -234,6 +236,8 @@ input:not([type=checkbox]):focus, select:focus, textarea:focus {
 .link-state .state::before { width: 14px; height: 0; border-radius: 0; border-top: 2px solid currentColor; }
 .relay .link-state .state { color: var(--relay); background: #fff3dc; }
 .relay .link-state .state::before { border-top-style: dashed; }
+.idle .link-state .state { color: var(--muted); background: var(--line-soft); }
+.idle .link-state .state::before { border-top-style: dotted; }
 .link-list .link-empty { color: var(--muted); }
 .link-list li.link-hint {
   flex-wrap: nowrap; align-items: flex-start; gap: 8px; padding: 10px 12px; margin: 4px 0;
@@ -288,6 +292,8 @@ td:first-child { font-size: 14px; font-weight: 550; }
 .via::before { content: ""; width: 14px; border-top: 2px solid currentColor; flex: none; }
 .via.relay { color: var(--relay); }
 .via.relay::before { border-top-style: dashed; }
+.via.idle { color: var(--muted); }
+.via.idle::before { border-top-style: dotted; }
 .tag { background: var(--tint); color: var(--blue); }
 .tag.danger { color: var(--danger); background: #fff0f1; }
 .routes .route-on { color: var(--direct); }

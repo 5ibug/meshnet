@@ -141,6 +141,12 @@ type peer struct {
 	bestLatency time.Duration
 	bestUntil   time.Time
 
+	// 空闲：长时间没有流量时停止心跳，直连随之过期，但路径大概率仍然可用。
+	// idleAddr 记住过期前的直连地址（状态显示为"直连（空闲）"），有流量时先探测它；
+	// resumeAt 是空闲后重新有流量的时间，此后一段时间仍未打通才算真正改走中继。
+	idleAddr netip.AddrPort
+	resumeAt time.Time
+
 	pending    map[[disco.TxIDLen]byte]pendingPing
 	lastPingTo map[netip.AddrPort]time.Time
 
@@ -359,6 +365,9 @@ func (c *Conn) SetPeers(nodes []protocol.Node) {
 			// 对端地址变了（例如换了网络）：有流量时立即重新探测
 			p.endpoints = eps
 			p.lastFullPing, p.discoInterval = time.Time{}, 0
+			if p.idleAddr.IsValid() && !slices.Contains(eps, p.idleAddr) {
+				p.idleAddr, p.resumeAt = netip.AddrPort{}, time.Time{} // 空闲前的地址已不在对端的地址列表里
+			}
 		}
 	}
 	for k := range c.peers {
@@ -416,6 +425,9 @@ func (c *Conn) PeerStatus() []protocol.PeerStatus {
 			if p.copies > 1 && !p.degraded {
 				ps.Copies = p.copies
 			}
+		} else if p.idleAddr.IsValid() {
+			ps.Direct, ps.Idle, ps.Addr = true, true, p.idleAddr
+			ps.LAN = c.isLANLocked(p.idleAddr.Addr())
 		}
 		out = append(out, ps)
 	}
@@ -439,6 +451,7 @@ func (c *Conn) ResetPaths() {
 	c.mu.Lock()
 	for _, p := range c.peers {
 		p.best, p.bestUntil = netip.AddrPort{}, time.Time{}
+		p.idleAddr, p.resumeAt = netip.AddrPort{}, time.Time{}
 		p.lastFullPing, p.discoInterval = time.Time{}, 0
 		clear(p.learned)
 		clear(p.pending)
@@ -487,6 +500,7 @@ func (c *Conn) tick(now time.Time) {
 	var jobs []pingJob
 	var lost []string
 	var qual []string
+	idled := false
 	c.mu.Lock()
 	for _, p := range c.peers {
 		for tx, pp := range p.pending {
@@ -507,9 +521,21 @@ func (c *Conn) tick(now time.Time) {
 			}
 		}
 		if p.best.IsValid() && !now.Before(p.bestUntil) {
-			lost = append(lost, p.name)
+			if now.Sub(p.lastSend) > activeTimeout {
+				// 没有流量、心跳已停：只是空闲，不是断开
+				p.idleAddr, p.resumeAt = p.best, time.Time{}
+				idled = true
+			} else {
+				lost = append(lost, p.name)
+				p.idleAddr, p.resumeAt = netip.AddrPort{}, time.Time{}
+			}
 			p.best, p.bestLatency = netip.AddrPort{}, 0
 			p.lastFullPing, p.discoInterval = time.Time{}, 0
+		}
+		// 空闲后恢复通信，过了探测超时仍没打通：确实改走中继了
+		if p.idleAddr.IsValid() && !p.resumeAt.IsZero() && now.Sub(p.resumeAt) > pingTimeout {
+			lost = append(lost, p.name)
+			p.idleAddr, p.resumeAt = netip.AddrPort{}, time.Time{}
 		}
 		if now.Sub(p.lastSend) > activeTimeout {
 			continue
@@ -552,7 +578,7 @@ func (c *Conn) tick(now time.Time) {
 	for _, m := range qual {
 		c.opts.Logf("%s", m)
 	}
-	if len(lost) > 0 || len(qual) > 0 {
+	if len(lost) > 0 || len(qual) > 0 || idled {
 		c.changed()
 	}
 	for _, j := range jobs {
@@ -665,9 +691,11 @@ func (c *Conn) handleDisco(b []byte, src netip.AddrPort, viaRelay bool, relaySrc
 		c.byAddr[pp.addr] = sender
 		c.byAddr[src] = sender
 		was, wasDirect := p.best, p.directLocked(now)
+		wasIdle := p.idleAddr.IsValid()
 		if !wasDirect || pp.addr == p.best ||
 			betterPath(c.isLANLocked(pp.addr.Addr()), lat, c.isLANLocked(p.best.Addr()), p.bestLatency) {
 			p.best, p.bestLatency = pp.addr, lat
+			p.idleAddr, p.resumeAt = netip.AddrPort{}, time.Time{}
 		}
 		qualMsg := ""
 		if pp.addr == p.best {
@@ -694,6 +722,8 @@ func (c *Conn) handleDisco(b []byte, src netip.AddrPort, viaRelay bool, relaySrc
 			c.changed()
 		}
 		switch {
+		case !wasDirect && wasIdle:
+			c.opts.Logf("P2P 直连已恢复：%s 经 %v（延迟 %v）", name, best, lat.Round(100*time.Microsecond))
 		case !wasDirect:
 			c.opts.Logf("P2P 直连已建立：%s 经 %v（延迟 %v）", name, best, lat.Round(100*time.Microsecond))
 		case best != was:
@@ -1204,7 +1234,8 @@ func (b *bind) Send(bufs [][]byte, ep conn.Endpoint) error {
 		return conn.ErrWrongEndpointType
 	}
 	now := time.Now()
-	var addr netip.AddrPort
+	var addr, resume netip.AddrPort
+	var rp *peer
 	copies := 1
 	c.mu.Lock()
 	if p := c.peers[e.Key]; p != nil {
@@ -1212,9 +1243,15 @@ func (b *bind) Send(bufs [][]byte, ep conn.Endpoint) error {
 		if p.useDirectLocked(now) {
 			addr = p.best
 			copies = max(p.copies, 1)
+		} else if p.idleAddr.IsValid() && p.resumeAt.IsZero() {
+			// 空闲后第一次发包：立即探测上次的直连地址，不等下一轮定时探测
+			p.resumeAt, resume, rp = now, p.idleAddr, p
 		}
 	}
 	c.mu.Unlock()
+	if rp != nil {
+		c.sendPing(rp, resume)
+	}
 
 	var errs []error
 	for _, buf := range bufs {

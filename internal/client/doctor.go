@@ -258,9 +258,14 @@ func checkPeers(st *Status) Check {
 		switch {
 		case p.Path == "direct":
 			direct++
-			if p.LAN {
+			switch {
+			case p.Idle && p.LAN:
+				line += "空闲（上次局域网直连）"
+			case p.Idle:
+				line += "空闲（上次直连）"
+			case p.LAN:
 				line += "局域网直连"
-			} else {
+			default:
 				line += "直连"
 			}
 			if p.LatencyMs > 0 {

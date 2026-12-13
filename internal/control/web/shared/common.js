@@ -284,11 +284,13 @@ function connectionInfo(d) {
   if (!d.online) return h("span", { class: "cell-sub" }, "—");
   const links = d.peers.map((p) =>
     h("span", {
-      class: "via " + (p.direct ? "direct" : "relay"),
-      title: p.direct ? (p.addr || "点对点直连") + (p.lan ? "（同一局域网）" : "") : (p.addr ? `直连 ${p.addr} 丢包过多，暂走中继` : "未能打通直连，经服务器中继"),
+      class: "via " + (p.idle ? "idle" : p.direct ? "direct" : "relay"),
+      title: p.idle ? `一段时间没有流量，暂停探测。上次是${pathName(true, p.lan)}${p.addr ? " " + p.addr : ""}，有流量时立即恢复`
+        : p.direct ? (p.addr || "点对点直连") + (p.lan ? "（同一局域网）" : "")
+        : (p.addr ? `直连 ${p.addr} 丢包过多，暂走中继` : "未能打通直连，经服务器中继"),
     },
-      `${pathName(p.direct, p.lan)} ${p.name}`,
-      p.direct && p.latency_ms ? `  ${Math.round(p.latency_ms)} ms` : "",
+      `${pathName(p.direct, p.lan, p.idle)} ${p.name}`,
+      p.direct && !p.idle && p.latency_ms ? `  ${Math.round(p.latency_ms)} ms` : "",
       p.loss_pct >= 1 ? `  丢包 ${Math.round(p.loss_pct)}%` : "",
       p.copies > 1 ? `  ×${p.copies} 发包` : ""));
   const info = [
@@ -316,24 +318,28 @@ function linkPairs(devs) {
       const [a, b] = d.id < o.id ? [d, o] : [o, d];
       const k = a.id + "|" + b.id;
       let l = pairs.get(k);
-      if (!l) pairs.set(k, l = { a, b, direct: false, lan: false, latency: 0, loss: 0, addr: "" });
+      if (!l) pairs.set(k, l = { a, b, direct: false, active: false, lan: false, latency: 0, loss: 0, addr: "" });
       if (p.direct) l.direct = true;
+      if (p.direct && !p.idle) l.active = true;
       if (p.direct && p.lan) l.lan = true;
       if (p.latency_ms && (!l.latency || p.latency_ms < l.latency)) l.latency = p.latency_ms;
       l.loss = Math.max(l.loss, p.loss_pct || 0);
       if (p.addr && !l.addr) l.addr = p.addr;
     }
   }
+  for (const l of pairs.values()) l.idle = l.direct && !l.active;
   return [...pairs.values()].sort((x, y) => (x.direct - y.direct) || x.a.name.localeCompare(y.a.name));
 }
 
-// pathName 是连接方式的名称：局域网直连、直连、中继。
-function pathName(direct, lan) {
+// pathName 是连接方式的名称：局域网直连、直连、中继；空闲（没有流量，暂停探测）时为「空闲」。
+function pathName(direct, lan, idle) {
+  if (direct && idle) return "空闲";
   return direct ? (lan ? "局域网直连" : "直连") : "中继";
 }
 
-// linkText 是一对设备连接状态的简短说明，例如「局域网直连，3 ms」「中继，丢包 8%」。
+// linkText 是一对设备连接状态的简短说明，例如「局域网直连，3 ms」「中继，丢包 8%」「空闲，上次局域网直连」。
 function linkText(l) {
+  if (l.idle) return "空闲，上次" + pathName(true, l.lan);
   return [pathName(l.direct, l.lan),
     l.latency ? Math.round(l.latency) + " ms" : "",
     l.loss >= 1 ? `丢包 ${Math.round(l.loss)}%` : ""].filter(Boolean).join("，");
@@ -399,17 +405,17 @@ function drawTopology(svg, devs, links) {
     lines.append(s("line", { x1: a.x, y1: a.y, x2: b.x, y2: b.y, class: l.direct ? "link-direct" : "link-relay" },
       s("title", null, tip)));
     // 密集图只标注中继，避免大量延迟标签遮挡连线。
-    if (n > 8 || (l.direct && (dense || !l.latency))) continue;
-    const text = l.direct ? Math.round(l.latency) + " ms" : "中继";
+    if (n > 8 || (l.direct && (dense || (!l.latency && !l.idle)))) continue;
+    const text = l.idle ? "空闲" : l.direct ? Math.round(l.latency) + " ms" : "中继";
     // 交叉连线的中点可能重合。沿线错开标签，放不下时仍可在明细中查看。
-    const w = l.direct ? 16 + text.length * 7 : 46;
+    const w = l.direct && !l.idle ? 16 + text.length * 7 : 46;
     const diagonal = n === 4 && a.x !== b.x && a.y !== b.y;
     for (const t of diagonal ? [.32, .68] : [.5, .32, .68]) {
       const x = a.x + (b.x - a.x) * t, y = a.y + (b.y - a.y) * t;
       if (badges.some((p) => Math.abs(p.x - x) < (p.w + w) / 2 + 5 && Math.abs(p.y - y) < 29)) continue;
       if ([...pos.values()].some((p) => Math.abs(p.x - x) < w / 2 + 24 && Math.abs(p.y - y) < 36)) continue;
       badges.push({ x, y, w });
-      labels.append(s("g", { class: "link-badge " + (l.direct ? "direct" : "relay"), transform: `translate(${x} ${y})` },
+      labels.append(s("g", { class: "link-badge " + (l.idle ? "idle" : l.direct ? "direct" : "relay"), transform: `translate(${x} ${y})` },
         s("title", null, tip), s("rect", { x: -w / 2, y: -12, width: w, height: 24, rx: 12 }),
         s("text", { class: "link-label", y: 4, "text-anchor": "middle" }, text)));
       break;
@@ -445,7 +451,7 @@ function renderLinkList(list, devs, links) {
   }
   const items = links.map((l) => {
     const [state, ...stats] = linkText(l).split("，");
-    return h("li", { class: l.direct ? "direct" : "relay" },
+    return h("li", { class: l.idle ? "idle" : l.direct ? "direct" : "relay" },
       h("span", { class: "link-pair" }, h("span", null, l.a.name),
         h("span", { class: "link-sep", "aria-hidden": "true" }, "⇄"), h("span", null, l.b.name)),
       h("span", { class: "link-state" }, h("span", { class: "state" }, state),

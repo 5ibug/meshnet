@@ -4,6 +4,9 @@ import (
 	"net/netip"
 	"testing"
 	"time"
+
+	"github.com/5ibug/meshnet/internal/key"
+	"github.com/5ibug/meshnet/internal/protocol"
 )
 
 func TestIsLAN(t *testing.T) {
@@ -51,5 +54,47 @@ func TestBetterPath(t *testing.T) {
 		if got := betterPath(c.lanNew, c.lat, c.lanCur, c.cur); got != c.want {
 			t.Errorf("%s：betterPath = %v，期望 %v", c.name, got, c.want)
 		}
+	}
+}
+
+// 长时间没有流量时直连过期，应显示为空闲而不是中继；恢复通信后迟迟打不通才算中继。
+func TestIdlePath(t *testing.T) {
+	c := newTestConn(t, "127.0.0.1:0", []string{})
+	k, err := key.NewPrivate()
+	if err != nil {
+		t.Fatal(err)
+	}
+	addr := netip.MustParseAddrPort("192.168.2.15:41700")
+	c.SetPeers([]protocol.Node{{NodeKey: k.Public(), Name: "w", Online: true, Endpoints: []netip.AddrPort{addr}}})
+
+	now := time.Now()
+	c.mu.Lock()
+	p := c.peers[k.Public()]
+	p.best, p.bestLatency, p.bestUntil = addr, 3*time.Millisecond, now.Add(-time.Second)
+	p.lastSend = now.Add(-time.Minute)
+	c.mu.Unlock()
+
+	c.tick(now)
+	st := c.PeerStatus()[0]
+	if !st.Direct || !st.Idle || !st.LAN || st.Addr != addr {
+		t.Fatalf("空闲后状态 = %+v，期望 空闲的局域网直连", st)
+	}
+
+	// 恢复通信超过探测超时仍未打通：改为中继
+	c.mu.Lock()
+	p.resumeAt = now.Add(-pingTimeout - time.Second)
+	c.mu.Unlock()
+	c.tick(now)
+	if st := c.PeerStatus()[0]; st.Direct || st.Idle {
+		t.Fatalf("恢复后打不通，状态 = %+v，期望 中继", st)
+	}
+
+	// 有流量时过期：是真的断开，不算空闲
+	c.mu.Lock()
+	p.best, p.bestUntil, p.lastSend = addr, now.Add(-time.Second), now
+	c.mu.Unlock()
+	c.tick(now)
+	if st := c.PeerStatus()[0]; st.Direct || st.Idle {
+		t.Fatalf("有流量时过期，状态 = %+v，期望 中继", st)
 	}
 }
