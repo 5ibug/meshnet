@@ -58,6 +58,8 @@ type Options struct {
 
 	// Service 表示以系统服务方式运行（可以自动安装更新：替换程序后退出，由服务管理器重启）。
 	Service bool
+	// OnRestart 在自动更新装好新版本、即将退出重启前调用（Windows 服务用它安排重新启动）。
+	OnRestart func()
 
 	// LocalAPI 是本地接口的地址（见 DefaultLocalAPI），由 Backend 提供，为空时不提供。
 	LocalAPI string

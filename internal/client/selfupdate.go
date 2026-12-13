@@ -18,6 +18,10 @@ import (
 // ErrRestart 表示后台服务已经安装了新版本，需要退出后由服务管理器重新启动。
 var ErrRestart = errors.New("已安装新版本，需要重新启动")
 
+// restartTimeout 是装好新版本后等待正常退出的最长时间。退出时关闭网络等步骤万一卡住，
+// 进程一直不退出，服务管理器认为服务仍在运行，就不会用新程序重启，本机从此失联。
+const restartTimeout = 20 * time.Second
+
 // installExtras 是和客户端程序放在一起、需要一起更新的文件。
 func installExtras() []string {
 	if runtime.GOOS == "windows" {
@@ -97,9 +101,16 @@ func (b *Backend) install(server string, info *update.Info) {
 		return
 	}
 	b.logf("已安装新版本 %s，重新启动后台服务", info.Version)
+	if b.o.OnRestart != nil {
+		b.o.OnRestart()
+	}
 	b.mu.Lock()
 	b.restarting = true
 	quit := b.quit
+	b.exitTimer = time.AfterFunc(restartTimeout, func() {
+		b.logf("退出超时，强制退出以便用新版本重新启动")
+		os.Exit(75)
+	})
 	b.mu.Unlock()
 	if quit != nil {
 		time.AfterFunc(300*time.Millisecond, quit) // 让正在查询状态的界面先拿到结果

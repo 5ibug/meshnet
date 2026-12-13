@@ -134,7 +134,21 @@ function render(r) {
   $("#logout").hidden = !st || st.state === "needs_login" || st.state === "logging_in";
 
   if (!r.running) {
+    // Windows：服务已安装、正在启动（如自动更新后重新启动）时不需要管理员授权，等几秒即可
+    if (r.service === "starting") {
+      setPill("正在启动", "wait");
+      showNotice("后台服务正在启动",
+        "稍等几秒，MeshNet 会自动连接。如果一直停在这里，可以用管理员权限重新安装后台服务。",
+        button("重新安装后台服务", false, install));
+      return;
+    }
     setPill("服务未运行", "bad");
+    if (r.service === "stopped") {
+      showNotice("后台服务已停止",
+        "后台服务已安装，但没有运行，启动它需要管理员权限。" + (r.service_error ? `（${r.service_error}）` : ""),
+        button("启动后台服务", true, install));
+      return;
+    }
     showNotice("启动后台服务",
       "MeshNet 需要后台服务来创建虚拟网卡。安装时需要管理员权限，之后服务会随系统自动启动。",
       button("安装并启动后台服务", true, install));

@@ -19,6 +19,7 @@ import (
 	"net/netip"
 	"os"
 	"os/signal"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -115,6 +116,8 @@ func main() {
 		err = cmdLogout(ctx, os.Args[2:])
 	case "update":
 		err = cmdUpdate(ctx, os.Args[2:])
+	case "restart-service":
+		err = cmdRestartService(os.Args[2:]) // 内部使用：Windows 服务自动更新后由它重新启动服务
 	case "version", "--version", "-version":
 		if len(os.Args) > 2 && os.Args[2] == "--short" {
 			fmt.Println(version) // 自动安装时用来确认新程序能运行
@@ -483,12 +486,12 @@ func cmdLogin(ctx context.Context, args []string) error {
 }
 
 // runService 是系统服务的主循环：未登录时等待登录，连接中断后自动重试，并提供本地接口。
-// runService 以系统服务方式运行。安装了新版本后退出进程（退出码非 0），
-// 由服务管理器用新程序重新启动（systemd Restart=always、launchd KeepAlive、Windows 服务失败重启）。
+// 安装了新版本后退出进程（退出码非 0），由服务管理器用新程序重新启动
+// （systemd Restart=always、launchd KeepAlive）。Windows 上返回 ErrRestart，由 winService 处理。
 func runService(ctx context.Context, o client.Options) error {
 	o.Service = true
 	err := client.NewBackend(o).Run(ctx)
-	if errors.Is(err, client.ErrRestart) {
+	if errors.Is(err, client.ErrRestart) && runtime.GOOS != "windows" {
 		log.Printf("已安装新版本，退出后由服务管理器重新启动")
 		os.Exit(75)
 	}

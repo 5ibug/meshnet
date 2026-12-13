@@ -52,11 +52,19 @@ jobs:
       - uses: actions/setup-go@v7
         with:
           go-version-file: go.mod
+      # 先构建一个版本号更高的压缩包，供安装测试里的后台服务自动更新使用
+      - name: 构建更新包（99.0.0）
+        run: |
+          MESHNET_VERSION=99.0.0 ./build.sh windows
+          mkdir -p update && mv dist/meshnet-windows-amd64.zip update/
       - run: ./build.sh windows
+      - run: mv update dist/
       - uses: actions/upload-artifact@v7
         with:
           name: setup-windows
-          path: dist/MeshNet-Setup-windows-amd64.exe
+          path: |
+            dist/MeshNet-Setup-windows-amd64.exe
+            dist/update/meshnet-windows-amd64.zip
           if-no-files-found: error
           retention-days: 3
 
@@ -76,6 +84,6 @@ jobs:
         with:
           name: setup-windows
           path: dist
-      - name: 静默安装、覆盖安装、卸载
+      - name: 静默安装、自动重启、自动更新、覆盖安装、卸载
         shell: pwsh
-        run: deploy/windows/install-test.ps1 -Setup dist/MeshNet-Setup-windows-amd64.exe
+        run: deploy/windows/install-test.ps1 -Setup dist/MeshNet-Setup-windows-amd64.exe -UpdateZip dist/update/meshnet-windows-amd64.zip

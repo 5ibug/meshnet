@@ -50,6 +50,10 @@ type gui struct {
 
 	checkNow  bool // 托盘菜单点了“检查更新”：窗口页面下次刷新时执行检查并显示结果
 	askLogout bool // 托盘菜单点了“退出登录”：窗口页面下次刷新时请用户确认
+
+	// 后台服务没有运行时，startService 的结果（Windows）："starting"、"stopped" 或 ""（没有安装）
+	svcState string
+	svcErr   string
 }
 
 func main() {
@@ -168,12 +172,33 @@ func (g *gui) fetch() (*client.Status, error) {
 	return st, err
 }
 
+// ensureService 在后台服务没有运行时尝试启动它（窗口隐藏在托盘时也要做：
+// 自动更新后服务没有自己起来的话，远程使用这台电脑的人会就此失联）。
+func (g *gui) ensureService(err error) {
+	state, serr := "", ""
+	if errors.Is(err, client.ErrNotRunning) {
+		s, e := startService()
+		state = s
+		if e != nil {
+			serr = e.Error()
+		}
+	}
+	g.mu.Lock()
+	changed := g.svcState != state
+	g.svcState, g.svcErr = state, serr
+	g.mu.Unlock()
+	if changed && state == "starting" {
+		log.Printf("后台服务没有运行，已尝试启动")
+	}
+}
+
 // poll 定期刷新托盘图标和菜单。
 func (g *gui) poll() {
 	for {
 		st, err := g.fetch()
 		g.updateTray(st, err)
 		g.syncService(st)
+		g.ensureService(err)
 		time.Sleep(2 * time.Second)
 	}
 }
@@ -385,7 +410,11 @@ func (g *gui) routes(mux *http.ServeMux) {
 		st, err := g.fetch()
 		if err != nil {
 			if errors.Is(err, client.ErrNotRunning) {
-				writeJSON(w, map[string]any{"running": false, "server": client.DefaultServer, "app": g.appState()})
+				g.mu.Lock()
+				svcState, svcErr := g.svcState, g.svcErr
+				g.mu.Unlock()
+				writeJSON(w, map[string]any{"running": false, "server": client.DefaultServer, "app": g.appState(),
+					"service": svcState, "service_error": svcErr})
 				return
 			}
 			writeErr(w, err)

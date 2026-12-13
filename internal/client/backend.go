@@ -41,10 +41,11 @@ type Backend struct {
 
 	// 自动安装更新
 	installFn     func(ctx context.Context, server string, info *update.Info) error
-	installing    string // 正在安装的版本
-	installErr    string // 上次安装失败的原因
-	failedVersion string // 自动安装失败过的版本（不再自动重试）
-	restarting    bool   // 已安装新版本，Run 返回 ErrRestart
+	installing    string      // 正在安装的版本
+	installErr    string      // 上次安装失败的原因
+	failedVersion string      // 自动安装失败过的版本（不再自动重试）
+	restarting    bool        // 已安装新版本，Run 返回 ErrRestart
+	exitTimer     *time.Timer // 安装新版本后限时退出（见 install）
 	quit          context.CancelFunc
 
 	paused int // 大于 0 时不自动连接（注销过程中：令牌还没清除，不能让连接循环立即重连）
@@ -90,6 +91,9 @@ func (b *Backend) Run(ctx context.Context) error {
 	err := b.run(ctx)
 	b.mu.Lock()
 	restarting := b.restarting
+	if b.exitTimer != nil {
+		b.exitTimer.Stop()
+	}
 	b.mu.Unlock()
 	if restarting {
 		return ErrRestart
