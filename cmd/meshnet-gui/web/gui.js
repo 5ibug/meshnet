@@ -34,6 +34,11 @@ async function api(method, path, body) {
 
 let toastTimer;
 function toast(msg, isError) {
+  if ($("#settings").open && !$("#upd").open) {
+    $("#settings-msg").textContent = msg;
+    $("#settings-msg").classList.toggle("error", !!isError);
+    return;
+  }
   const t = $("#toast");
   t.textContent = msg;
   t.classList.toggle("error", !!isError);
@@ -78,9 +83,20 @@ function fmtAgo(t) {
 
 let last = null;
 
+function icon(name) {
+  const ns = "http://www.w3.org/2000/svg";
+  const svg = document.createElementNS(ns, "svg");
+  const use = document.createElementNS(ns, "use");
+  svg.setAttribute("class", "icon");
+  svg.setAttribute("aria-hidden", "true");
+  use.setAttribute("href", "/assets/icons.svg#" + name);
+  svg.append(use);
+  return svg;
+}
+
 function setPill(text, cls) {
   const p = $("#pill");
-  p.textContent = text;
+  if (p.textContent !== text) p.textContent = text;
   p.className = "pill " + (cls || "");
 }
 
@@ -88,112 +104,188 @@ function button(text, primary, onclick) {
   return h("button", { class: "btn" + (primary ? " primary" : ""), onclick }, text);
 }
 
-function showNotice(title, text, actions, code) {
+function showNotice(title, text, action, code = "") {
   $("#running").hidden = true;
   $("#notice").hidden = false;
   $("#notice-title").textContent = title;
   $("#notice-text").textContent = text;
   $("#notice-code").hidden = !code;
-  $("#notice-code").textContent = code || "";
-  $("#notice-actions").replaceChildren(...actions);
+  $("#notice-code").textContent = code;
+  // 轮询时保留按钮焦点。
+  const actions = $("#notice-actions");
+  if (actions.textContent !== action.textContent) actions.replaceChildren(action);
 }
 
 function render(r) {
+  const st = r.status;
+  const prev = last?.status;
   last = r;
   renderApp(r);
-  const st = r.status;
-  const toggle = $("#toggle");
-  toggle.hidden = true;
+  if (prev?.user !== st?.user || prev?.server !== st?.server) resetFilters();
+  if (st?.state !== "running" && $("#routes-dlg").open) $("#routes-dlg").close();
+  const user = st?.user || "";
+  const server = st?.server || r.server || "";
+  $("#user").textContent = user || "未登录";
+  $("#server").textContent = server;
+  if ($("#account").textContent !== user) {
+    $("#account").replaceChildren(...(user ? [icon("person"), h("span", null, user)] : []));
+  }
+  $("#account").title = server;
   $("#logout").hidden = !st || st.state === "needs_login" || st.state === "logging_in";
-  $("#account").textContent = st && st.user ? `${st.user} @ ${String(st.server).replace(/^https?:\/\//, "")}` : "";
 
   if (!r.running) {
-    setPill("后台服务未运行", "bad");
-    showNotice("后台服务没有运行",
-      "MeshNet 需要一个以管理员权限运行的后台服务来创建虚拟网卡。安装后会开机自动启动，之后这个窗口就能直接连接、断开。",
-      [button("安装并启动后台服务", true, install)]);
+    setPill("服务未运行", "bad");
+    showNotice("启动后台服务",
+      "MeshNet 需要后台服务来创建虚拟网卡。安装时需要管理员权限，之后服务会随系统自动启动。",
+      button("安装并启动后台服务", true, install));
     return;
   }
   switch (st.state) {
     case "needs_login":
       setPill("未登录");
       showNotice("登录 MeshNet",
-        "在浏览器中登录账号并批准本设备。还没有账号可以在打开的网页上注册；网页上登录着其他账号时，点“换一个账号登录”。",
-        [button("在浏览器中登录", true, login)]);
+        "在浏览器中登录并批准这台电脑，即可连接同一账号下的其他设备。",
+        button("在浏览器中登录", true, login));
       return;
     case "logging_in":
       setPill("等待批准", "wait");
-      showNotice("在浏览器中批准本设备",
-        "请在打开的网页上登录账号，核对授权码与下面一致后点“批准登录”。",
-        [button("重新打开浏览器", false, () => act(() => api("POST", "/open", { url: st.auth_url })))],
-        st.auth_code);
+      showNotice("确认设备授权",
+        "请在浏览器中登录，核对下方授权码与网页显示的一致，再点击“批准登录”。",
+        button("重新打开浏览器", true, () => openURL(last.status.auth_url)), st.auth_code);
       return;
     case "stopped":
       setPill("已断开");
-      showNotice("已断开", "其他设备暂时访问不到本机。", [button("连接", true, up)]);
+      showNotice("网络已断开", "重新连接后，这台电脑就能与其他设备互相访问。", button("重新连接", true, up));
       return;
     case "starting":
       setPill(st.error ? "连接失败" : "正在连接", st.error ? "bad" : "wait");
-      showNotice(st.error ? "连接失败，稍后自动重试" : "正在连接…", st.error || "", [button("断开", false, down)]);
+      showNotice(st.error ? "连接失败，正在重试" : "正在连接网络…",
+        st.error || "正在与服务器建立连接，稍后将自动显示设备列表。",
+        button("断开连接", false, down));
       return;
   }
 
-  // 已连接
   setPill("已连接", "on");
-  toggle.hidden = false;
-  toggle.textContent = "断开";
-  toggle.onclick = down;
   $("#notice").hidden = true;
   $("#running").hidden = false;
+  $("#toggle").hidden = false;
+  $("#self-name").textContent = st.self.name;
+  setAddress($("#self-ip"), st.self.ip, "虚拟 IP");
+  setAddress($("#self-dns"), st.dns_name, "域名");
+  renderFacts(st);
+  renderPeers();
+}
 
-  $("#self-name").textContent = st.self.name + "（本机）";
-  $("#self-ip").textContent = st.self.ip;
-  $("#self-ip").onclick = () => copy(st.self.ip);
-  $("#self-dns").textContent = st.dns_name || "";
-  $("#self-dns").onclick = () => copy(st.dns_name);
+function setAddress(el, value, label) {
+  el.hidden = !value;
+  if (!value || el.dataset.value === value) return;
+  el.dataset.value = value;
+  el.title = "复制" + label + " " + value;
+  el.setAttribute("aria-label", el.title);
+  el.replaceChildren(h("span", null, value), icon("copy"));
+  el.onclick = () => copy(value);
+}
 
-  const facts = [
-    ["中继", relaySummary(st), !st.relay_connected],
+let lastFacts = "";
+
+function renderFacts(st) {
+  const facts = $("#facts");
+  const key = JSON.stringify([st.relay_connected, st.relays, st.nat, st.ipv6, st.portmap, routesSummary(st)]);
+  if (key === lastFacts) return;
+  lastFacts = key;
+  const relayOpen = facts.querySelector("details")?.open;
+  const factsList = [
+    ["中继", relaySummary(st, relayOpen), !st.relay_connected],
     ["NAT", NAT[st.nat] || "探测中"],
     ["IPv6", st.ipv6 ? "可用" : "不可用"],
   ];
-  if (st.portmap) facts.push(["端口映射", st.portmap]);
-  facts.push(["子网路由", h("span", null, routesSummary(st), " ", h("button", { class: "link", onclick: () => openRoutes(st) }, "设置"))]);
-  $("#facts").replaceChildren(...facts.flatMap(([k, v, bad]) => [h("dt", null, k), h("dd", { class: bad ? "bad" : null }, v)]));
-  lastStatus = st;
-
-  const peers = st.peers || [];
-  const online = peers.filter((p) => p.online).length;
-  $("#peer-count").textContent = peers.length ? `${peers.length} 台，${online} 台在线` : "";
-  $("#peers-empty").hidden = peers.length > 0;
-  $("#peers").replaceChildren(...peers.map(peerRow));
+  if (st.portmap) factsList.push(["端口映射", st.portmap]);
+  factsList.push(["子网路由", routesSummary(st)]);
+  const routesButton = facts.querySelector("button") ||
+    h("button", { class: "link", "aria-label": "设置子网路由", onclick: () => openRoutes(last.status) }, "设置");
+  const focused = document.activeElement;
+  facts.replaceChildren(...factsList.map(([key, value, bad]) =>
+    h("div", null,
+      h("dt", null, key, key === "子网路由" ? routesButton : null),
+      h("dd", { class: bad ? "bad" : null }, value))));
+  if (focused === routesButton) routesButton.focus({ preventScroll: true });
+  if (focused.tagName === "SUMMARY") facts.querySelector("summary")?.focus({ preventScroll: true });
 }
+
+function resetFilters() {
+  $("#query").value = "";
+  $("#path").value = "all";
+}
+
+let lastPeers = "";
+let lastMinute = 0;
+
+function renderPeers() {
+  const peers = last?.status?.peers || [];
+  const online = peers.filter((p) => p.online).length;
+  $("#peer-count").textContent = peers.length ? `共 ${peers.length} 台 · ${online} 台在线` : "";
+  $("#peers-empty").hidden = peers.length > 0;
+  $("#filters").hidden = !peers.length;
+  const q = $("#query").value.trim().toLowerCase();
+  const path = $("#path").value;
+  const list = peers.filter((p) =>
+    (path === "all" || p.path === path) &&
+    (!q || [p.name, p.dns_name, p.ip, OS[p.os] || p.os].some((v) => v?.toLowerCase().includes(q))));
+  $("#no-results").hidden = !peers.length || list.length > 0;
+  const container = $("#peers");
+  // 状态轮询不应打断用户对地址的悬停和键盘操作。
+  const key = JSON.stringify(list);
+  if (key === lastPeers && lastMinute === Math.floor(Date.now() / 60000)) return;
+  lastPeers = key;
+  lastMinute = Math.floor(Date.now() / 60000);
+  const focused = container.contains(document.activeElement) ? document.activeElement.dataset.value : null;
+  container.replaceChildren(...list.map(peerRow));
+  if (focused) {
+    const btn = [...container.querySelectorAll("button")].find((b) => b.dataset.value === focused);
+    btn?.focus({ preventScroll: true });
+  }
+}
+
+$("#query").addEventListener("input", renderPeers);
+$("#path").addEventListener("change", renderPeers);
+$("#clear-filters").addEventListener("click", () => {
+  resetFilters();
+  renderPeers();
+  $("#query").focus();
+});
 
 function peerRow(p) {
   let via;
   if (p.path === "direct") {
-    via = h("span", { class: "via direct", title: p.addr || "" }, `直连 ${p.latency_ms ? p.latency_ms.toFixed(1) + " ms" : ""}`);
+    via = h("span", { class: "via direct", title: p.addr || "" }, "直连");
   } else if (p.path === "relay") {
-    via = h("span", { class: "via relay", title: p.addr ? `直连 ${p.addr} 丢包过多，暂走中继` : "未能打通直连，经服务器中继" }, "中继");
+    via = h("span", { class: "via relay", title: p.addr ? `直连 ${p.addr} 丢包过多，暂走中继` : "经服务器中继" }, "中继");
   } else {
     via = h("span", { class: "via off" }, "离线");
   }
-  const sub = [OS[p.os] || p.os, p.path !== "offline" && (p.rx_bytes + p.tx_bytes) ? `收 ${fmtBytes(p.rx_bytes)} · 发 ${fmtBytes(p.tx_bytes)}` : "", p.path === "offline" ? fmtAgo(p.last_seen) : ""].filter(Boolean).join("  ");
   const routes = (p.routes || []).map((r) => r.active
-    ? h("span", { class: "peer-route" }, `经它访问局域网 ${r.prefix}`)
-    : h("span", { class: "peer-route unused", title: r.note || "" }, `转发 ${r.prefix}（未使用：${r.note || "未知原因"}）`));
+    ? h("span", { class: "peer-route" }, `转发 ${r.prefix}`)
+    : h("span", { class: "peer-route unused" }, `转发 ${r.prefix}（未使用：${r.note || "未知原因"}）`));
+  const ip = h("button", { class: "address" });
+  const dns = h("button", { class: "address dns" });
+  setAddress(ip, p.ip, "虚拟 IP");
+  setAddress(dns, p.dns_name, "域名");
+  const osIcon = { darwin: "laptop", linux: "relays" }[p.os] || "devices";
   return h("li", { class: "peer" + (p.online ? "" : " off") },
-    h("div", { class: "peer-name" }, p.name, h("span", { class: "peer-sub" }, sub), ...routes),
-    h("span", { class: "ip" }, p.ip),
-    h("span", { class: "via-cell" }, via),
-    h("span", { class: "peer-actions" },
-      h("button", { class: "chip", onclick: () => copy(p.ip), title: "复制 IP" }, "复制 IP"),
-      p.dns_name ? h("button", { class: "chip", onclick: () => copy(p.dns_name), title: p.dns_name }, "复制域名") : null));
+    h("span", { class: "device-icon" }, icon(osIcon)),
+    h("div", null, h("div", { class: "peer-name" }, p.name),
+      h("div", { class: "muted" }, OS[p.os] || p.os), ...routes),
+    h("div", { class: "peer-address" }, ip, dns),
+    h("div", { class: "traffic" }, p.online ? [
+      h("span", { title: "接收", "aria-label": "接收 " + fmtBytes(p.rx_bytes) }, icon("arrow"), fmtBytes(p.rx_bytes)),
+      h("span", { class: "tx", title: "发送", "aria-label": "发送 " + fmtBytes(p.tx_bytes) }, icon("arrow"), fmtBytes(p.tx_bytes)),
+    ] : fmtAgo(p.last_seen)),
+    h("div", { class: "via-cell" }, via,
+      p.path === "direct" && p.latency_ms ? h("small", null, p.latency_ms.toFixed(1) + " ms") : null,
+      p.loss_pct >= 1 ? h("small", null, "丢包 " + Math.round(p.loss_pct) + "%") : null));
 }
 
 // ---------- 子网路由 ----------
-
-let lastStatus = null;
 
 function routeParts(st) {
   const adv = st.advertise_routes || [];
@@ -202,14 +294,17 @@ function routeParts(st) {
 }
 
 // 中继：只有一个中继时显示"已连接"；有多个中继节点时显示常驻节点和延迟
-function relaySummary(st) {
+function relaySummary(st, open) {
   if (!st.relay_connected) return "未连接";
   const rs = st.relays || [];
   if (!rs.length) return "已连接";
-  const lat = (r) => (r.latency_ms > 0 ? `${Math.round(r.latency_ms)}ms` : "测速中");
+  const lat = (r) => (r.latency_ms > 0 ? `${Math.round(r.latency_ms)} ms` : "测速中");
   const home = rs.find((r) => r.home) || rs[0];
   const others = rs.filter((r) => r !== home).map((r) => `${r.name} ${lat(r)}`);
-  return `${home.name} ${lat(home)}` + (others.length ? `（${others.join("，")}）` : "");
+  const summary = `${home.name} ${lat(home)}`;
+  if (!others.length) return summary;
+  return h("details", { open }, h("summary", { title: "展开其他中继节点" }, summary),
+    others.map((label) => h("p", null, label)));
 }
 
 function routesSummary(st) {
@@ -218,7 +313,7 @@ function routesSummary(st) {
   if (on.length) parts.push("转发 " + on.join("、"));
   if (pending.length) parts.push(pending.join("、") + " 待批准");
   if (!parts.length) parts.push("未开启");
-  if (st.accept_routes === false) parts.push("不使用其他设备的");
+  if (st.accept_routes === false) parts.push("不接收其他路由");
   return parts.join("；");
 }
 
@@ -226,11 +321,11 @@ function renderRoutesHint(st) {
   const { on, pending } = routeParts(st);
   const hint = $("#routes-hint");
   if (pending.length) {
-    hint.replaceChildren(h("span", { class: "pending" }, `${pending.join("、")} 等待批准：`), "在网页面板的设备列表中点“批准转发”。");
+    hint.replaceChildren(h("span", { class: "pending" }, `${pending.join("、")} 等待批准：`), "在网页控制台的设备列表中点“批准转发”。");
   } else if (on.length) {
     hint.textContent = `已批准，其他设备正在经本机访问 ${on.join("、")}。`;
   } else {
-    hint.textContent = "保存后需要在网页面板中批准，转发才会生效。";
+    hint.textContent = "保存后需要在网页控制台中批准，转发才会生效。";
   }
 }
 
@@ -254,7 +349,7 @@ $("#routes-form").addEventListener("submit", async (e) => {
     const st = r.status;
     const { pending } = routeParts(st);
     $("#routes-dlg").close();
-    toast(pending.length ? `已申请转发 ${pending.join("、")}，请在网页面板批准` : "已保存");
+    toast(pending.length ? `已申请转发 ${pending.join("、")}，请在网页控制台批准` : "已保存");
     refresh();
   } catch (err) {
     $("#routes-error").textContent = err.message;
@@ -441,36 +536,70 @@ async function install() {
   act(() => api("POST", "/install"), "后台服务已安装");
 }
 
+$("#preferences").addEventListener("click", () => {
+  $("#toast").classList.remove("show");
+  $("#settings-msg").textContent = "";
+  $("#settings").showModal();
+});
+$("#close-settings").addEventListener("click", () => $("#settings").close());
+$("#toggle").addEventListener("click", down);
+
 function logout() {
   const st = last && last.status;
-  const who = st && st.user ? `账号 ${st.user} ` : "当前账号";
-  if (confirm(`退出登录？本设备会从${who}的网络中移除。之后可以点“在浏览器中登录”，登录同一个或其他账号。`)) {
-    act(() => api("POST", "/logout"), "已退出登录");
-  }
+  const who = st && st.user ? `账号 ${st.user}` : "当前账号";
+  const dialog = $("#confirm-logout");
+  if (dialog.open) return;
+  $("#logout-text").textContent = `本机会从${who} 的网络中移除。之后可以重新登录或切换账号。`;
+  dialog.returnValue = "";
+  dialog.showModal();
 }
-$("#logout").addEventListener("click", logout);
-$("#panel").addEventListener("click", () => {
-  const server = (last && last.status && last.status.server) || (last && last.server) || "";
-  act(() => api("POST", "/open", { url: server.replace(/\/+$/, "") + "/user/" }));
+$("#confirm-logout").addEventListener("close", (e) => {
+  if (e.target.returnValue !== "logout") return;
+  $("#settings").close();
+  act(() => api("POST", "/logout"), "已退出登录");
 });
+$("#logout").addEventListener("click", logout);
+
+function openURL(url) {
+  act(() => api("POST", "/open", { url }));
+}
+
+function openSite(path) {
+  const server = last?.status?.server || last?.server;
+  if (!server) return toast("暂时无法获取服务器地址", true);
+  openURL(server.replace(/\/+$/, "") + path);
+}
+
+$("#panel").addEventListener("click", () => openSite("/user/"));
+$("#download").addEventListener("click", () => openSite("/#download"));
 $("#autoupdate").addEventListener("change", async (e) => {
   autoBusy = true;
+  e.target.disabled = true;
   try {
     await act(() => api("POST", "/autoupdate", { enabled: e.target.checked }),
       e.target.checked ? "已开启自动更新：发现新版本后自动安装" : "已关闭自动更新");
   } finally {
     autoBusy = false;
+    e.target.disabled = false;
   }
 });
 $("#autostart").addEventListener("change", (e) => {
-  act(() => api("POST", "/autostart", { enabled: e.target.checked }), e.target.checked ? "登录系统时会自动启动" : "已关闭自动启动");
+  const input = e.target;
+  input.disabled = true;
+  api("POST", "/autostart", { enabled: input.checked }).then(() => {
+    toast(input.checked ? "登录系统时会自动启动" : "已关闭自动启动");
+  }).catch((err) => {
+    input.checked = !input.checked;
+    toast(err.message, true);
+  }).finally(() => { input.disabled = false; });
 });
 
 async function refresh() {
   try {
     render(await api("GET", "/status"));
   } catch (e) {
-    setPill("出错了", "bad");
+    setPill("状态不可用", "bad");
+    showNotice("无法读取网络状态", e.message, button("重试", true, refresh));
   }
 }
 

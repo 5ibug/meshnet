@@ -64,7 +64,12 @@ func TestUserPanel(t *testing.T) {
 	defer ts.Close()
 
 	// 页面：/user/ 与 /user/authorize 都返回网页，公共样式从 shared 目录提供
-	for _, p := range []string{"/user/", "/user/authorize", "/user/app.css", "/user/common.js", "/admin/app.css"} {
+	for _, p := range []string{
+		"/", "/assets/base.css", "/assets/mark.svg", "/assets/icons.svg", "/assets/network.svg",
+		"/assets/home.css", "/assets/home.js",
+		"/user/", "/user/authorize", "/user/app.css", "/user/common.js", "/user/user.js",
+		"/admin/", "/admin/app.css", "/admin/common.js", "/admin/app.js",
+	} {
 		res, err := http.Get(ts.URL + p)
 		if err != nil {
 			t.Fatal(err)

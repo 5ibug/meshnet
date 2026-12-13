@@ -55,6 +55,8 @@ function showOnly(id) {
 
 function showLogin(register) {
   me = null;
+  resetDevices();
+  setExpanded($("#toggle-add"), false);
   stopPolling();
   showOnly("login-view");
   const canRegister = config.allow_signup;
@@ -194,9 +196,9 @@ async function route() {
     if (a.dataset.tab === tab) a.setAttribute("aria-current", "page");
     else a.removeAttribute("aria-current");
   }
-  await refresh();
   stopPolling();
   if (tab === "devices") pollTimer = setInterval(() => { if (!document.hidden) refresh(); }, 5000);
+  await refresh();
 }
 
 function stopPolling() {
@@ -240,37 +242,26 @@ function versionCell(d) {
     old ? h("span", { class: "cell-sub" }, `可更新到 ${latestVersion}`) : null);
 }
 
+$("#copy-command").addEventListener("click", () => copyValue($("#up-cmd").textContent, "命令"));
+
 function renderDevices(devs) {
-  const online = devs.filter((d) => d.online).length;
-  $("#device-count").textContent = devs.length ? `${devs.length} 台，${online} 台在线` : "";
-  $("#devices-table").hidden = devs.length === 0;
-  $("#add-title").textContent = devs.length ? "添加设备" : "添加你的第一台设备";
-  $("#device-rows").replaceChildren(...devs.map(deviceRow));
+  const first = devs.length === 0;
+  const toggle = $("#toggle-add");
+  if (first || toggle.hidden) setExpanded(toggle, first);
+  toggle.hidden = first;
+  $("#add-title").textContent = first ? "添加你的第一台设备" : "添加设备";
   $("#up-cmd").textContent = `meshnet up --server ${me.server}`;
+  renderDeviceList(devs);
+  $("#devices-table").hidden = first;
 }
 
 function deviceRow(d) {
-  let via;
-  if (!d.online) via = h("span", { class: "cell-sub" }, "—");
-  else if (!d.peers.length) via = h("span", { class: "cell-sub" },
-    d.endpoints.length ? "暂无其他在线设备" : "客户端未上报（旧版本）");
-  else via = h("div", { class: "via-list" }, d.peers.map((p) =>
-    h("span", {
-      class: "via " + (p.direct ? "direct" : "relay"),
-      title: p.direct ? "点对点直连" : (p.addr ? "直连丢包过多，暂走中继" : "未能打通直连，经服务器中继"),
-    },
-      `${p.direct ? "直连" : "中继"} ${p.name}`,
-      p.direct && p.latency_ms ? `  ${Math.round(p.latency_ms)} ms` : "",
-      p.loss_pct >= 1 ? `  丢包 ${Math.round(p.loss_pct)}%` : "")));
-
-  if (d.online && d.nat) via = h("div", null, via, h("span", { class: "cell-sub" }, "NAT：" + natName(d.nat) + (d.ipv6 ? "，IPv6 可用" : "") + (d.portmap ? "，端口映射 " + d.portmap : "")));
-
   return h("tr", null,
-    h("td", null, d.name, h("span", { class: "cell-sub" }, osName(d.os) + (d.dns_name ? "  ·  " + d.dns_name : "")), routesInfo(d)),
-    h("td", { class: "ip" }, d.ip),
+    deviceIdentity(d),
+    h("td", { class: "ip" }, address(d.ip, "虚拟 IP")),
     h("td", null, h("span", { class: "state" + (d.online ? "" : " off") }, d.online ? "在线" : "离线")),
     versionCell(d),
-    h("td", null, via),
+    h("td", null, connectionInfo(d)),
     h("td", null, d.online ? "现在" : fmtAgo(d.last_seen)),
     h("td", { class: "actions" },
       routesAction(d),

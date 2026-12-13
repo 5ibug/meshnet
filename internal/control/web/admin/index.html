@@ -4,57 +4,63 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>MeshNet 管理后台</title>
-<link rel="stylesheet" href="app.css">
-<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Ccircle cx='16' cy='16' r='5' fill='%231D2A33'/%3E%3Ccircle cx='5' cy='8' r='3' fill='%231F7A5C'/%3E%3Ccircle cx='27' cy='9' r='3' fill='%231F7A5C'/%3E%3Ccircle cx='16' cy='28' r='3' fill='%23B7791F'/%3E%3C/svg%3E">
+<link rel="icon" href="/assets/mark.svg">
+<link rel="stylesheet" href="/assets/base.css">
+<link rel="stylesheet" href="/admin/app.css">
 </head>
-<body>
+<body class="admin">
 
 <!-- 登录 -->
 <main id="login-view" class="login" hidden>
-  <form id="login-form" class="login-card" autocomplete="on">
-    <svg class="login-mark" viewBox="0 0 64 64" aria-hidden="true">
-      <line x1="32" y1="32" x2="10" y2="16" class="l-relay"/>
-      <line x1="32" y1="32" x2="54" y2="18" class="l-relay"/>
-      <line x1="10" y1="16" x2="54" y2="18" class="l-direct"/>
-      <line x1="32" y1="32" x2="32" y2="56" class="l-relay"/>
-      <rect x="26" y="26" width="12" height="12" rx="2" class="n-relay"/>
-      <circle cx="10" cy="16" r="5" class="n-on"/>
-      <circle cx="54" cy="18" r="5" class="n-on"/>
-      <circle cx="32" cy="56" r="5" class="n-on"/>
-    </svg>
-    <h1>MeshNet 管理后台</h1>
-    <label>用户名
-      <input name="user" autocomplete="username" required autofocus>
-    </label>
-    <label>密码
-      <input name="password" type="password" autocomplete="current-password" required>
-    </label>
-    <p class="form-error" id="login-error" role="alert"></p>
-    <button class="btn btn-primary" type="submit">登录</button>
-    <p class="login-hint">只有管理员账号可以登录。</p>
-  </form>
+  <div class="login-layout">
+    <div class="login-cover">
+      <a class="brand" href="/" aria-label="MeshNet 首页">MeshNet</a>
+      <img src="/assets/network.svg" width="720" height="552" alt="">
+      <h2>管理后台</h2>
+      <p>查看网络运行状态，管理账号、设备和中继节点。</p>
+    </div>
+    <form id="login-form" autocomplete="on" class="login-card">
+      <h1 id="login-title">管理员登录</h1>
+      <label>用户名
+        <input name="user" autocomplete="username" placeholder="请输入用户名" required autofocus>
+      </label>
+      <label>密码
+        <input name="password" type="password" autocomplete="current-password" placeholder="请输入密码" required>
+      </label>
+      <p class="form-error" id="login-error" role="alert"></p>
+      <button class="btn btn-primary" type="submit">登录</button>
+      <p class="login-hint">仅限管理员使用。<a href="/user/">前往用户控制台</a></p>
+    </form>
+  </div>
 </main>
 
 <!-- 主界面 -->
 <div id="app-view" hidden>
   <header class="topbar">
-    <div class="brand">MeshNet</div>
+    <a class="brand" href="/" aria-label="MeshNet 首页">MeshNet</a>
+    <span class="console-label">管理后台</span>
     <nav class="tabs" aria-label="主导航">
-      <a href="#overview" data-tab="overview">概览</a>
-      <a href="#devices" data-tab="devices">设备</a>
-      <a href="#users" data-tab="users">账号</a>
-      <a href="#relays" data-tab="relays">中继</a>
-      <a href="#releases" data-tab="releases">版本</a>
-      <a href="#settings" data-tab="settings">设置</a>
+      <a href="#overview" data-tab="overview"><svg class="icon" aria-hidden="true"><use href="/assets/icons.svg#overview"/></svg>网络概览</a>
+      <a href="#devices" data-tab="devices"><svg class="icon" aria-hidden="true"><use href="/assets/icons.svg#devices"/></svg>设备管理</a>
+      <a href="#users" data-tab="users"><svg class="icon" aria-hidden="true"><use href="/assets/icons.svg#users"/></svg>账号管理</a>
+      <a href="#relays" data-tab="relays"><svg class="icon" aria-hidden="true"><use href="/assets/icons.svg#relays"/></svg>中继节点</a>
+      <a href="#releases" data-tab="releases"><svg class="icon" aria-hidden="true"><use href="/assets/icons.svg#releases"/></svg>版本发布</a>
+      <a href="#settings" data-tab="settings"><svg class="icon" aria-hidden="true"><use href="/assets/icons.svg#settings"/></svg>系统设置</a>
     </nav>
+    <a class="cross-link" href="/user/">用户控制台<svg class="icon" aria-hidden="true"><use href="/assets/icons.svg#arrow"/></svg></a>
     <div class="who">
       <span id="me"></span>
-      <button class="btn-text btn-on-dark" id="logout">退出</button>
+      <button id="logout" title="退出登录" aria-label="退出登录"><svg class="icon" aria-hidden="true"><use href="/assets/icons.svg#logout"/></svg></button>
     </div>
   </header>
 
   <!-- 概览 -->
   <section class="page" id="page-overview" hidden>
+    <div class="toolbar">
+      <h2>网络概览</h2>
+      <button class="btn" id="refresh-overview"><svg class="icon" aria-hidden="true"><use href="/assets/icons.svg#refresh"/></svg>刷新</button>
+    </div>
+    <div class="metrics" id="metrics"></div>
     <div class="overview">
       <figure class="panel topo">
         <figcaption>
@@ -66,12 +72,12 @@
           </ul>
         </figcaption>
         <svg id="topo" viewBox="0 0 640 440" role="img" aria-label="设备连接拓扑图"></svg>
-        <p class="topo-empty" id="topo-empty" hidden>还没有设备。在电脑上运行 <code>meshnet up</code> 登录后，设备会出现在这里。</p>
+        <p class="topo-empty" id="topo-empty" hidden>还没有设备。<a href="/#download">安装客户端</a>并登录后，设备会出现在这里。</p>
       </figure>
 
       <aside class="side">
         <div class="panel">
-          <h2>当前状态</h2>
+          <h2>网络信息</h2>
           <dl class="facts" id="facts"></dl>
         </div>
         <div class="panel">
@@ -85,13 +91,21 @@
   <!-- 设备 -->
   <section class="page" id="page-devices" hidden>
     <div class="toolbar">
-      <h2>设备</h2>
-      <input type="search" id="device-filter" placeholder="按设备名、IP 或账号筛选" aria-label="筛选设备">
+      <h2>设备管理</h2>
+      <span class="toolbar-sub" id="device-count"></span>
     </div>
-    <div class="panel table-wrap">
+    <div class="panel table-wrap" id="devices-table" hidden>
+      <div class="filters">
+        <div class="search"><svg class="icon" aria-hidden="true"><use href="/assets/icons.svg#search"/></svg><input type="search" id="device-filter" placeholder="搜索设备名、IP、域名或账号" aria-label="筛选设备"></div>
+        <select id="device-status" aria-label="在线状态">
+          <option value="all">全部状态</option>
+          <option value="online">在线</option>
+          <option value="offline">离线</option>
+        </select>
+      </div>
       <table>
         <thead>
-          <tr><th>设备</th><th>账号</th><th>虚拟 IP</th><th>状态</th><th>连接方式</th><th>中继流量</th><th>最后在线</th><th><span class="sr">操作</span></th></tr>
+          <tr><th>设备</th><th>账号</th><th>虚拟 IP</th><th>状态</th><th>连接方式</th><th>中继流量</th><th>最后在线</th><th class="actions">操作</th></tr>
         </thead>
         <tbody id="device-rows"></tbody>
       </table>
@@ -102,9 +116,10 @@
   <!-- 账号 -->
   <section class="page" id="page-users" hidden>
     <div class="toolbar">
-      <h2>账号</h2>
+      <h2>账号管理</h2>
+      <button class="btn btn-primary" aria-controls="create-user" aria-expanded="false"><svg class="icon" aria-hidden="true"><use href="/assets/icons.svg#plus"/></svg>创建账号</button>
     </div>
-    <form class="panel create-user" id="create-user">
+    <form class="panel create-user" id="create-user" hidden>
       <label>用户名<input name="name" required maxlength="32" autocomplete="off"></label>
       <label>初始密码<input name="password" type="password" required minlength="6" autocomplete="new-password"></label>
       <label class="check"><input type="checkbox" name="admin">管理员</label>
@@ -113,7 +128,7 @@
     <div class="panel table-wrap">
       <table>
         <thead>
-          <tr><th>用户名</th><th>角色</th><th>状态</th><th>设备</th><th>注册时间</th><th><span class="sr">操作</span></th></tr>
+          <tr><th>用户名</th><th>角色</th><th>状态</th><th>设备</th><th>注册时间</th><th class="actions">操作</th></tr>
         </thead>
         <tbody id="user-rows"></tbody>
       </table>
@@ -124,10 +139,11 @@
   <section class="page" id="page-relays" hidden>
     <div class="toolbar">
       <h2>中继节点</h2>
-      <span class="toolbar-sub">打洞失败的设备经中继通信。客户端会测量到各节点的延迟，自动选最快的一个常驻。节点程序随服务端自动升级。</span>
+      <span class="toolbar-sub">无法直连时，客户端自动选择延迟最低的中继。</span>
+      <button class="btn btn-primary" aria-controls="create-relay" aria-expanded="false"><svg class="icon" aria-hidden="true"><use href="/assets/icons.svg#plus"/></svg>添加节点</button>
     </div>
     <p class="panel relay-warn" id="relay-bin-missing" hidden>服务器上没有找到节点程序 <code id="relay-bin-path"></code>，节点安装时会下载失败。请用新版服务端安装包重新运行 <code>install-server.sh</code>。</p>
-    <form class="panel create-user" id="create-relay">
+    <form class="panel create-user" id="create-relay" hidden>
       <label>代号<input name="code" required maxlength="16" placeholder="hk" autocomplete="off" spellcheck="false"></label>
       <label>名称<input name="name" required maxlength="32" placeholder="香港" autocomplete="off"></label>
       <label class="relay-url-field">地址（域名或 IP，可带端口）<input name="url" required placeholder="https://hk.mesh.example.com:8443" autocomplete="off" spellcheck="false"></label>
@@ -143,7 +159,7 @@
     <div class="panel table-wrap">
       <table>
         <thead>
-          <tr><th>节点</th><th>状态</th><th>端口</th><th>证书</th><th>使用情况</th><th><span class="sr">操作</span></th></tr>
+          <tr><th>节点</th><th>状态</th><th>端口</th><th>证书</th><th>使用情况</th><th class="actions">操作</th></tr>
         </thead>
         <tbody id="relay-rows"></tbody>
       </table>
@@ -155,8 +171,9 @@
     <div class="toolbar">
       <h2>版本发布</h2>
       <span class="toolbar-sub" id="release-latest"></span>
+      <button class="btn btn-primary" aria-controls="create-release" aria-expanded="false"><svg class="icon" aria-hidden="true"><use href="/assets/icons.svg#plus"/></svg>新建版本</button>
     </div>
-    <form class="panel create-release" id="create-release">
+    <form class="panel create-release" id="create-release" hidden>
       <div class="create-release-row">
         <label class="version-field">版本号<input name="version" required placeholder="0.4.0" autocomplete="off" spellcheck="false"></label>
         <label class="check"><input type="checkbox" name="force">重要更新（客户端不能跳过）</label>
@@ -168,17 +185,17 @@
       </div>
     </form>
     <div id="release-list"></div>
-    <p class="panel empty" id="releases-empty" hidden>还没有版本。用 <code>./build.sh</code> 打包后，在上面创建版本并上传 <code>dist/</code> 里的安装包。</p>
+    <p class="panel empty" id="releases-empty" hidden>还没有版本。用 <code>./build.sh</code> 打包后，点击“新建版本”并上传 <code>dist/</code> 里的安装包。</p>
     <input type="file" id="release-file" hidden>
   </section>
 
   <!-- 设置 -->
   <section class="page" id="page-settings" hidden>
-    <div class="toolbar"><h2>设置</h2></div>
+    <div class="toolbar"><h2>系统设置</h2></div>
     <div class="panel setting">
       <div>
         <h3>开放注册</h3>
-        <p>开启后，任何人都可以在用户面板 <code>/user/</code> 注册账号（客户端不能注册，只能登录已有账号）。只给自己和熟人用时建议关闭，之后由管理员在"账号"页创建。</p>
+        <p>开启后，任何人都可在<a href="/user/#register">用户控制台</a>注册。关闭后，只有管理员能在<a href="#users">账号管理</a>中创建账号。</p>
       </div>
       <label class="switch">
         <input type="checkbox" id="allow-signup" role="switch">

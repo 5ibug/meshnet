@@ -1,0 +1,91 @@
+/* 桌面客户端和安装向导共用的主题与控件 */
+:root {
+  color-scheme: light dark;
+  --bg: #f5f8fe;
+  --panel: #fff;
+  --ink: #112041;
+  --ink-2: #394968;
+  --muted: #60708c;
+  --line: #dce4f1;
+  --line-soft: #e9eef7;
+  --blue: #2859ed;
+  --accent: #2859ed;
+  --tint: #edf3ff;
+  --tint-strong: #dbe8ff;
+  --direct: #087d60;
+  --green-bg: #e2f8ef;
+  --relay: #995603;
+  --amber-bg: #fff3dd;
+  --danger: #bf2d40;
+  --red-bg: #fff0f1;
+  --font: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei UI", "Microsoft YaHei", "Noto Sans CJK SC", sans-serif;
+  --mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #0e1524;
+    --panel: #172237;
+    --ink: #f0f5ff;
+    --ink-2: #ccd9f0;
+    --muted: #9aaccc;
+    --line: #324362;
+    --line-soft: #273652;
+    --accent: #90b3ff;
+    --tint: #213456;
+    --tint-strong: #294471;
+    --direct: #54d9b3;
+    --green-bg: #123e3d;
+    --relay: #ffbf66;
+    --amber-bg: #453625;
+    --danger: #ff8f9d;
+    --red-bg: #462936;
+  }
+}
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+html, body { height: 100%; }
+body {
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr);
+  grid-template-columns: minmax(0, 1fr);
+  margin: 0; background: var(--bg); color: var(--ink);
+  font: 13px/1.6 var(--font);
+  -webkit-user-select: none; user-select: none; cursor: default;
+  overflow-wrap: anywhere;
+}
+h1, h2, p, ul, dl, dd { margin: 0; }
+h1, h2 { line-height: 1.35; }
+h1 { font-size: 22px; }
+h2 { font-size: 16px; }
+input, button, select { font: inherit; color: inherit; accent-color: var(--blue); }
+input:not([type=checkbox]) { -webkit-user-select: text; user-select: text; }
+button { padding: 0; background: none; border: 0; cursor: pointer; }
+button:disabled, input:disabled { opacity: .5; cursor: default; }
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.bar {
+  display: flex; align-items: center; gap: 12px;
+  padding: 12px 22px; background: var(--panel); border-bottom: 1px solid var(--line);
+}
+.brand { display: flex; flex: none; white-space: nowrap; align-items: center; gap: 8px; font-weight: 750; font-size: 19px; letter-spacing: -.6px; }
+.brand::before { content: ""; width: 29px; height: 29px; background: url(mark.svg) center / contain no-repeat; }
+.btn, .link {
+  display: inline-flex; align-items: center; justify-content: center; gap: 7px;
+  font-weight: 550; white-space: nowrap; transition: background .15s, border-color .15s;
+}
+.btn {
+  border: 1px solid var(--line); border-radius: 9px; padding: 7px 15px;
+  background: var(--panel); box-shadow: 0 2px 4px #14265906;
+}
+.btn:hover:not(:disabled) { background: var(--tint); color: var(--accent); border-color: var(--accent); }
+.btn.primary { background: var(--blue); border-color: var(--blue); color: white; box-shadow: 0 3px 10px #2859ed28; }
+.btn.primary:hover:not(:disabled) { background: #1543d1; border-color: #1543d1; color: white; }
+.btn.primary.danger { background: #bd2b3c; border-color: #bd2b3c; box-shadow: none; }
+.btn.primary.danger:hover:not(:disabled) { background: #a62534; border-color: #a62534; }
+.link { color: var(--accent); }
+.link.danger { color: var(--danger); }
+.link:hover { text-decoration: underline; text-underline-offset: 3px; }
+.check { display: inline-flex; align-items: center; gap: 8px; cursor: pointer; }
+.check input { margin: 0; height: 16px; width: 16px; }
+@media (prefers-reduced-motion: reduce) {
+  *, *::after, *::before { animation: none !important; transition: none !important; }
+}

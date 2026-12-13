@@ -26,6 +26,7 @@ import (
 
 	"github.com/5ibug/meshnet/internal/client"
 	"github.com/5ibug/meshnet/internal/protocol"
+	"github.com/5ibug/meshnet/internal/ui"
 )
 
 var version = "dev"
@@ -83,6 +84,7 @@ func main() {
 	g.upd = newUpdater(g)
 	g.routes(mux)
 	g.upd.routes(mux)
+	mux.Handle("/assets/", http.StripPrefix("/assets/", http.FileServerFS(ui.Assets)))
 	mux.Handle("/", http.FileServerFS(web))
 	var handler http.Handler = mux
 	if os.Getenv("MESHNET_GUI_DEBUG") != "" {
@@ -106,13 +108,13 @@ func main() {
 	g.win = g.app.Window.NewWithOptions(application.WebviewWindowOptions{
 		Name:             "main",
 		Title:            "MeshNet",
-		Width:            720,
-		Height:           520,
+		Width:            840,
+		Height:           620,
 		MinWidth:         460,
 		MinHeight:        380,
 		Hidden:           true,
 		URL:              "/",
-		BackgroundColour: application.NewRGB(0xE9, 0xED, 0xF0),
+		BackgroundColour: application.NewRGB(0xF5, 0xF8, 0xFE),
 	})
 	// 关闭窗口只是隐藏，程序继续留在托盘里
 	g.win.RegisterHook(events.Common.WindowClosing, func(e *application.WindowEvent) {

@@ -4,24 +4,17 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>MeshNet</title>
+<link rel="stylesheet" href="/assets/desktop.css">
 <link rel="stylesheet" href="/gui.css">
 </head>
 <body>
 
 <header class="bar">
-  <svg class="mark" viewBox="0 0 64 64" aria-hidden="true">
-    <line x1="32" y1="32" x2="10" y2="16" class="l-relay"/>
-    <line x1="32" y1="32" x2="54" y2="18" class="l-relay"/>
-    <line x1="10" y1="16" x2="54" y2="18" class="l-direct"/>
-    <line x1="32" y1="32" x2="32" y2="56" class="l-relay"/>
-    <rect x="26" y="26" width="12" height="12" rx="2" class="n-hub"/>
-    <circle cx="10" cy="16" r="5" class="n-on"/>
-    <circle cx="54" cy="18" r="5" class="n-on"/>
-    <circle cx="32" cy="56" r="5" class="n-on"/>
-  </svg>
   <span class="brand">MeshNet</span>
-  <span class="pill" id="pill"></span>
+  <span class="pill" id="pill" role="status">正在读取状态</span>
   <span class="account" id="account"></span>
+  <button class="tool" id="panel" title="打开网页控制台" aria-label="打开网页控制台"><svg class="icon" aria-hidden="true"><use href="/assets/icons.svg#external"/></svg><span>网页控制台</span></button>
+  <button class="tool" id="preferences" title="设置" aria-label="设置" aria-haspopup="dialog"><svg class="icon" aria-hidden="true"><use href="/assets/icons.svg#settings"/></svg></button>
 </header>
 
 <main>
@@ -35,64 +28,94 @@
     <span id="upd-banner-text"></span>
     <button class="link" id="upd-banner-btn">查看</button>
   </div>
-  <!-- 无后台服务 / 未登录 / 等待批准 / 已断开 / 连接中：一张说明卡片 -->
   <section class="card notice" id="notice" hidden>
-    <h1 id="notice-title"></h1>
-    <p id="notice-text"></p>
-    <div class="auth-code" id="notice-code" hidden></div>
-    <div class="actions" id="notice-actions"></div>
+    <div class="notice-body">
+      <h1 id="notice-title"></h1>
+      <p id="notice-text"></p>
+      <strong class="auth-code" id="notice-code" hidden></strong>
+      <div class="actions" id="notice-actions"></div>
+    </div>
+    <img src="/assets/network.svg" alt="" width="720" height="552">
   </section>
 
-  <!-- 已连接 -->
   <section id="running" hidden>
     <div class="self card">
-      <div class="self-main">
-        <div class="self-name" id="self-name"></div>
-        <div class="self-addr">
-          <button class="chip" id="self-ip" title="复制 IP"></button>
-          <button class="chip" id="self-dns" title="复制域名"></button>
+      <div class="self-head">
+        <span class="self-icon"><svg class="icon" aria-hidden="true"><use href="/assets/icons.svg#devices"/></svg></span>
+        <div class="self-main">
+          <div class="self-title"><h1 id="self-name"></h1><span>本机</span></div>
+          <div class="self-addr">
+            <button class="address" id="self-ip" title="复制虚拟 IP"></button>
+            <button class="address" id="self-dns" title="复制域名"></button>
+          </div>
         </div>
+        <button class="btn" id="toggle" hidden><svg class="icon" aria-hidden="true"><use href="/assets/icons.svg#power"/></svg>断开连接</button>
       </div>
       <dl class="facts" id="facts"></dl>
     </div>
 
     <div class="card list">
       <div class="list-head">
-        <h2>设备</h2>
+        <h2>其他设备</h2>
         <span class="muted" id="peer-count"></span>
+        <div class="filters" id="filters" hidden>
+          <label class="search"><svg class="icon" aria-hidden="true"><use href="/assets/icons.svg#search"/></svg><input type="search" id="query" aria-label="搜索设备名、IP 或域名" placeholder="搜索设备、IP 或域名"></label>
+          <select id="path" aria-label="筛选连接方式">
+            <option value="all">全部设备</option>
+            <option value="direct">直连</option>
+            <option value="relay">中继</option>
+            <option value="offline">离线</option>
+          </select>
+        </div>
       </div>
       <ul class="peers" id="peers"></ul>
-      <p class="empty" id="peers-empty" hidden>同账号下还没有其他设备。在另一台电脑上安装 MeshNet 并登录同一个账号，它就会出现在这里。</p>
+      <div class="empty" id="peers-empty" hidden>
+        <svg class="icon" aria-hidden="true"><use href="/assets/icons.svg#network"/></svg><h2>还没有其他设备</h2>
+        <p>在另一台电脑上安装 MeshNet，登录同一个账号即可互联。</p>
+        <button class="link" id="download"><svg class="icon" aria-hidden="true"><use href="/assets/icons.svg#download"/></svg>下载客户端</button>
+      </div>
+      <div class="empty" id="no-results" hidden>
+        <p>没有符合条件的设备</p>
+        <button class="link" id="clear-filters">清除筛选</button>
+      </div>
     </div>
   </section>
 </main>
 
-<footer class="foot">
-  <div class="foot-left">
-    <button class="btn" id="toggle" hidden></button>
-    <button class="link" id="panel">网页面板</button>
-    <button class="link" id="logout" hidden title="退出后可以重新登录同一个或其他账号">退出登录 / 切换账号</button>
+<dialog id="settings" aria-labelledby="settings-title">
+  <div class="dlg-body">
+    <div class="dialog-head">
+      <h2 id="settings-title">设置</h2>
+      <button class="tool" id="close-settings" aria-label="关闭设置"><svg class="icon" aria-hidden="true"><use href="/assets/icons.svg#close"/></svg></button>
+    </div>
+    <div class="setting-row">
+      <div><strong id="user"></strong><p class="muted" id="server"></p></div>
+      <button class="link danger" id="logout" hidden>退出登录</button>
+    </div>
+    <label class="setting-row">登录系统时启动<input type="checkbox" role="switch" id="autostart" disabled></label>
+    <label class="setting-row" id="autoupdate-wrap" hidden>自动安装更新<input type="checkbox" role="switch" id="autoupdate"></label>
+    <div class="setting-row">
+      <span id="ver"></span>
+      <button class="link" id="check-update">检查更新</button>
+    </div>
+    <p id="settings-msg" role="status"></p>
   </div>
-  <div class="foot-right">
-    <span class="ver" id="ver"></span>
-    <button class="link" id="check-update">检查更新</button>
-    <label class="check" id="autoupdate-wrap" hidden><input type="checkbox" id="autoupdate"> 自动更新</label>
-    <label class="check"><input type="checkbox" id="autostart"> 登录系统时启动</label>
+</dialog>
+
+<dialog id="confirm-logout" aria-labelledby="logout-title">
+  <div class="dlg-body">
+    <h2 id="logout-title">退出登录？</h2>
+    <p class="dlg-text" id="logout-text"></p>
   </div>
-</footer>
+  <form method="dialog" class="upd-actions">
+    <button class="btn" value="cancel" autofocus>取消</button>
+    <button class="btn primary danger" value="logout">退出登录</button>
+  </form>
+</dialog>
 
 <dialog class="upd" id="upd" aria-labelledby="upd-title">
   <div class="upd-head">
-    <svg class="upd-mark" viewBox="0 0 64 64" aria-hidden="true">
-      <line x1="32" y1="32" x2="10" y2="16" class="l-direct"/>
-      <line x1="32" y1="32" x2="54" y2="18" class="l-direct"/>
-      <line x1="10" y1="16" x2="54" y2="18" class="l-direct"/>
-      <line x1="32" y1="32" x2="32" y2="56" class="l-direct"/>
-      <rect x="26" y="26" width="12" height="12" rx="2" class="n-hub"/>
-      <circle cx="10" cy="16" r="5" class="n-on"/>
-      <circle cx="54" cy="18" r="5" class="n-on"/>
-      <circle cx="32" cy="56" r="5" class="n-on"/>
-    </svg>
+    <img src="/assets/mark.svg" width="42" height="42" alt="">
     <div>
       <h2 id="upd-title"></h2>
       <p class="upd-sub" id="upd-sub"></p>
@@ -112,7 +135,7 @@
   <form method="dialog" id="routes-form">
     <div class="dlg-body">
       <h2 id="routes-title">子网路由</h2>
-      <p class="dlg-text">让同账号的其他设备经本机访问本机所在的局域网，例如家里的 NAS、打印机、路由器管理页，那些设备不需要安装 MeshNet。</p>
+      <p class="dlg-text">允许同一账号下的设备通过本机访问局域网中的 NAS、打印机等设备。</p>
       <label class="field">
         <span>本机转发的局域网网段</span>
         <input id="routes-input" placeholder="例如 192.168.1.0/24，多个用逗号分隔" autocomplete="off" spellcheck="false">

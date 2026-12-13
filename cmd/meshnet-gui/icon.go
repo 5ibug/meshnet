@@ -11,7 +11,7 @@ import (
 	"path/filepath"
 )
 
-// 托盘图标在运行时画出来，免得维护一堆 PNG：三个节点 + 中心方块（与网页面板的标志相同）。
+// 托盘图标在运行时画出来，免得维护一堆 PNG：沿用网页的三角组网标志。
 // macOS 用模板图标（黑色 + 透明度，系统自动适配深浅色菜单栏）；Windows 用彩色图标。
 
 type shape interface{ dist(x, y float64) float64 }
@@ -86,13 +86,13 @@ func render(size int, layers []layer) []byte {
 	return buf.Bytes()
 }
 
-// markShapes 是标志的线和节点（不含中心方块的镂空）。
+// markShapes 是标志的线和节点。
 func markShapes(lw float64) []shape {
 	return []shape{
-		seg{32, 34, 12, 16, lw}, seg{32, 34, 52, 16, lw}, seg{32, 34, 32, 54, lw},
-		seg{12, 16, 52, 16, lw},
-		circle{12, 16, 7}, circle{52, 16, 7}, circle{32, 54, 7},
-		rect{25, 27, 39, 41},
+		seg{32, 9, 10, 44, lw}, seg{32, 9, 54, 44, lw},
+		seg{10, 44, 32, 55, lw}, seg{54, 44, 32, 55, lw},
+		seg{10, 44, 32, 34, lw}, seg{54, 44, 32, 34, lw}, seg{32, 9, 32, 34, lw},
+		circle{32, 10, 7}, circle{10, 44, 7}, circle{54, 44, 7}, circle{32, 34, 6},
 	}
 }
 
@@ -105,9 +105,9 @@ func templateIcon(connected bool) []byte {
 	return render(44, []layer{{color.NRGBA{0, 0, 0, alpha}, markShapes(4.5)}})
 }
 
-// colorIcon 是 Windows 托盘图标：深色底 + 白色标志，右下角圆点表示状态。
+// colorIcon 是 Windows 托盘图标：蓝色底 + 白色标志，右下角圆点表示状态。
 func colorIcon(state string) []byte {
-	ink := color.NRGBA{0x1D, 0x2A, 0x33, 255}
+	ink := color.NRGBA{0x28, 0x59, 0xED, 255}
 	white := color.NRGBA{255, 255, 255, 255}
 	var dot color.NRGBA
 	switch state {
@@ -122,7 +122,7 @@ func colorIcon(state string) []byte {
 	bg := roundRect(2, 2, 62, 62, 12)
 	return render(32, []layer{
 		{ink, []shape{bg}},
-		{white, scaled(markShapes(5), 0.78, 32, 30)},
+		{white, scaled(markShapes(5), 0.74, 30, 27)},
 		{ink, []shape{circle{50, 50, 14}}},
 		{dot, []shape{circle{50, 50, 10}}},
 	})
@@ -153,11 +153,11 @@ func scaled(ss []shape, k, cx, cy float64) []shape {
 	return out
 }
 
-// appIcon 是应用图标（macOS .app、关于窗口等）：圆角深色底 + 白色标志。
+// appIcon 是应用图标（macOS .app、关于窗口等）：圆角蓝色底 + 白色标志。
 func appIcon(size int) []byte {
 	return render(size, []layer{
-		{color.NRGBA{0x1D, 0x2A, 0x33, 255}, []shape{roundRect(6, 6, 58, 58, 11.5)}},
-		{color.NRGBA{255, 255, 255, 255}, scaled(markShapes(4.5), 0.62, 32, 31)},
+		{color.NRGBA{0x28, 0x59, 0xED, 255}, []shape{roundRect(6, 6, 58, 58, 11.5)}},
+		{color.NRGBA{255, 255, 255, 255}, scaled(markShapes(4.5), 0.66, 32, 32)},
 	})
 }
 

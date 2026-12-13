@@ -2,11 +2,29 @@ package main
 
 import (
 	"bytes"
+	"fmt"
 	"image/png"
 	"os"
 	"path/filepath"
 	"testing"
 )
+
+// 用 WIN_ICON_OUT 指定目录，生成 Windows 资源脚本所需的全部尺寸。
+func TestWindowsIcons(t *testing.T) {
+	dir := os.Getenv("WIN_ICON_OUT")
+	for _, size := range []int{16, 20, 24, 32, 40, 48, 64, 256} {
+		b := appIcon(size)
+		img, err := png.Decode(bytes.NewReader(b))
+		if err != nil || img.Bounds().Dx() != size || img.Bounds().Dy() != size {
+			t.Fatalf("invalid %dpx icon: %v", size, err)
+		}
+		if dir != "" {
+			if err := os.WriteFile(filepath.Join(dir, fmt.Sprintf("icon%d.png", size)), b, 0o644); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+}
 
 func TestIcons(t *testing.T) {
 	icons := map[string][]byte{

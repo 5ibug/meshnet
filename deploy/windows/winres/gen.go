@@ -3,6 +3,7 @@
 // gen 生成 Windows 程序图标资源（.syso），Go 编译时会自动链接同一目录下的 .syso 文件。
 // 图标 PNG 由 cmd/meshnet-gui 的 appIcon 绘制；修改图标后在仓库根目录运行：
 //
+//	WIN_ICON_OUT="$PWD/deploy/windows/winres" go test -count=1 -run TestWindowsIcons ./cmd/meshnet-gui
 //	go run deploy/windows/winres/gen.go
 //
 // 输出 cmd/meshnet-gui、cmd/meshnet 和 cmd/meshnet-setup 下的 rsrc_windows_{amd64,arm64}.syso。

@@ -7,6 +7,8 @@ import (
 	"io/fs"
 	"net/http"
 	"sync"
+
+	"github.com/5ibug/meshnet/internal/ui"
 )
 
 // 安装向导：窗口里的网页通过下面的接口驱动安装 / 卸载，界面在 web/ 目录。
@@ -125,6 +127,7 @@ func (z *wizard) run(opts installOptions) error {
 func (z *wizard) handler() http.Handler {
 	web, _ := fs.Sub(webFS, "web")
 	mux := http.NewServeMux()
+	mux.Handle("/assets/", http.StripPrefix("/assets/", http.FileServerFS(ui.Assets)))
 	mux.Handle("/", http.FileServerFS(web))
 	mux.HandleFunc("GET /api/info", func(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, z.b.info())

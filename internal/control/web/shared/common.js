@@ -190,3 +190,112 @@ function routesAction(d) {
   }
   return "";
 }
+
+// ---------- 控制台公共组件 ----------
+
+function icon(name) {
+  return s("svg", { class: "icon", "aria-hidden": "true" }, s("use", { href: "/assets/icons.svg#" + name }));
+}
+
+function setExpanded(button, expanded) {
+  document.getElementById(button.getAttribute("aria-controls")).hidden = !expanded;
+  button.setAttribute("aria-expanded", String(expanded));
+}
+
+for (const button of document.querySelectorAll("button[aria-controls]")) {
+  const target = document.getElementById(button.getAttribute("aria-controls"));
+  button.addEventListener("click", () => {
+    setExpanded(button, target.hidden);
+    if (target.hidden) return;
+    target.querySelector("input")?.focus();
+    target.scrollIntoView({ block: "nearest" });
+  });
+  target.addEventListener("reset", () => setExpanded(button, false));
+}
+
+async function copyValue(value, label) {
+  try {
+    await navigator.clipboard.writeText(value);
+    toast("已复制" + label);
+  } catch {
+    toast("无法访问剪贴板，请手动选择并复制", true);
+  }
+}
+
+function address(value, label) {
+  return h("span", { class: "address" }, value,
+    h("button", { type: "button", title: "复制" + label, "aria-label": "复制" + value,
+      onclick: () => copyValue(value, label) }, icon("copy")));
+}
+
+// 窄屏时每行独立显示，字段名始终与表头一致。
+function replaceRows(body, rows) {
+  const headers = body.closest("table").tHead.rows[0].cells;
+  for (const row of rows) {
+    for (const cell of row.cells) cell.dataset.label = headers[cell.cellIndex].textContent;
+  }
+  body.replaceChildren(...rows);
+}
+
+// ---------- 设备列表 ----------
+
+let lastDevices = [];
+
+function resetDevices() {
+  lastDevices = [];
+  $("#device-filter").value = "";
+  $("#device-status").value = "all";
+  $("#devices-table").hidden = true;
+  $("#device-rows").replaceChildren();
+  $("#device-count").textContent = "";
+}
+
+function renderDeviceList(devices) {
+  lastDevices = devices;
+  const online = devices.filter((d) => d.online).length;
+  $("#device-count").textContent = `共 ${devices.length} 台 · ${online} 台在线`;
+  $("#devices-table").hidden = false;
+  filterDevices();
+}
+
+function filterDevices() {
+  const q = $("#device-filter").value.trim().toLowerCase();
+  const status = $("#device-status").value;
+  const list = lastDevices.filter((d) => {
+    if (status !== "all" && d.online !== (status === "online")) return false;
+    return !q || [d.name, d.user, d.ip, d.dns_name, osName(d.os)].some((v) => v?.toLowerCase().includes(q));
+  });
+  $("#devices-empty").hidden = list.length > 0;
+  $("#devices-empty").textContent = lastDevices.length ? "没有符合条件的设备。" : "还没有设备加入网络。";
+  replaceRows($("#device-rows"), list.map(deviceRow));
+}
+
+$("#device-filter").addEventListener("input", filterDevices);
+$("#device-status").addEventListener("change", filterDevices);
+
+function deviceIdentity(d, showVersion = false) {
+  const os = osName(d.os) + (showVersion && d.version ? " · v" + d.version : "");
+  return h("td", null, h("div", { class: "device-name" }, icon("devices"),
+    h("div", null, h("strong", null, d.name), h("span", { class: "cell-sub" }, os),
+      d.dns_name ? address(d.dns_name, "域名") : null, routesInfo(d))));
+}
+
+function connectionInfo(d) {
+  if (!d.online) return h("span", { class: "cell-sub" }, "—");
+  const links = d.peers.map((p) =>
+    h("span", {
+      class: "via " + (p.direct ? "direct" : "relay"),
+      title: p.direct ? p.addr || "点对点直连" : (p.addr ? `直连 ${p.addr} 丢包过多，暂走中继` : "未能打通直连，经服务器中继"),
+    },
+      `${p.direct ? "直连" : "中继"} ${p.name}`,
+      p.direct && p.latency_ms ? `  ${Math.round(p.latency_ms)} ms` : "",
+      p.loss_pct >= 1 ? `  丢包 ${Math.round(p.loss_pct)}%` : "",
+      p.copies > 1 ? `  ×${p.copies} 发包` : ""));
+  const info = [
+    d.nat && "NAT：" + natName(d.nat), d.ipv6 && "IPv6 可用",
+    d.portmap && "端口映射 " + d.portmap, d.home_relay && "常驻中继 " + d.home_relay,
+  ].filter(Boolean);
+  return h("div", { class: "via-list" },
+    links.length ? links : h("span", { class: "cell-sub" }, d.endpoints.length ? "暂无其他在线设备" : "客户端未上报（旧版本）"),
+    info.length ? h("span", { class: "cell-sub" }, info.join("，")) : null);
+}

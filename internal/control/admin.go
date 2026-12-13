@@ -17,6 +17,7 @@ import (
 
 	"github.com/5ibug/meshnet/internal/key"
 	"github.com/5ibug/meshnet/internal/protocol"
+	"github.com/5ibug/meshnet/internal/ui"
 )
 
 // 管理后台：/admin/ 提供网页，/admin/api/ 提供接口。
@@ -59,6 +60,7 @@ func webHandler(prefix, section string, spa ...string) http.Handler {
 	own, _ := fs.Sub(webFS, "web/"+section)
 	shared, _ := fs.Sub(webFS, "web/shared")
 	ownSrv, sharedSrv := http.FileServer(http.FS(own)), http.FileServer(http.FS(shared))
+	art := http.FileServerFS(ui.Assets)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		h := w.Header()
 		h.Set("Content-Security-Policy", "default-src 'self'; img-src 'self' data:; style-src 'self'; script-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'")
@@ -71,6 +73,10 @@ func webHandler(prefix, section string, spa ...string) http.Handler {
 		}
 		r2 := r.Clone(r.Context())
 		r2.URL.Path = "/" + name
+		if section == "home" && strings.HasSuffix(name, ".svg") {
+			art.ServeHTTP(w, r2)
+			return
+		}
 		if name != "" {
 			if _, err := fs.Stat(own, name); err != nil {
 				sharedSrv.ServeHTTP(w, r2)

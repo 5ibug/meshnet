@@ -103,34 +103,31 @@ function renderDownloads(latest, mine) {
       f.sha256
         ? h("button", { class: "dl-sum", title: "SHA-256：" + f.sha256 + "（点击复制）", onclick: () => copy(f.sha256) }, "SHA-256 " + f.sha256.slice(0, 16) + "…")
         : h("span", null),
-      h("a", { class: "dl-btn", href: f.url, rel: "noopener" }, "下载"));
+      h("a", { class: "btn" + (isMine ? " btn-primary" : ""), href: f.url, rel: "noopener" }, "下载"));
   }));
 
-  const linux = latest.files.find((f) => f.platform === "linux-amd64") || latest.files.find((f) => f.platform.startsWith("linux"));
+  const linux = mine?.platform.startsWith("linux") ? mine : latest.files.find((f) => f.platform === "linux-amd64") || latest.files.find((f) => f.platform.startsWith("linux"));
   $("#dl-cli").hidden = !linux;
   if (linux) {
     const dir = linux.name.replace(/\.tar\.gz$/, "");
     $("#cli-cmd").textContent =
       `curl -fL -o meshnet.tar.gz ${location.origin}/download/latest/${linux.platform}\n` +
       `tar xzf meshnet.tar.gz && sudo ./${dir}/meshnet install\n` +
-      `sudo meshnet login`;
+      `sudo meshnet login --server ${location.origin}`;
   }
 }
 
 function renderHero(latest, mine) {
-  const btn = $("#hero-dl");
-  const note = $("#hero-note");
   if (!latest) return;
+  $("#hero-version").hidden = false;
+  $("#hero-version").textContent = "最新版本 " + latest.version;
+  const platforms = latest.files.map((f) => (SHORT[f.platform] || f.label).replace(/ ARM$/, ""));
+  const size = mine?.size ? fmtBytes(mine.size) + "  ·  " : "";
+  $("#hero-note").textContent = size + [...new Set(platforms)].join("  /  ") + "  ·  全部下载";
   if (mine) {
-    btn.textContent = `下载 ${SHORT[mine.platform] || mine.label} 版`;
-    btn.href = mine.url;
-    btn.setAttribute("rel", "noopener");
-    const os = (f) => (SHORT[f.platform] || f.label).replace(/ ARM$/, "");
-    const others = [...new Set(latest.files.map(os))].filter((x) => x !== os(mine));
-    note.textContent = `版本 ${latest.version}${mine.size ? "，" + fmtBytes(mine.size) : ""}。` +
-      (others.length ? `也有 ${others.join("、")} 版。` : "");
-  } else {
-    note.textContent = `最新版本 ${latest.version}，支持 ${[...new Set(latest.files.map((f) => (SHORT[f.platform] || f.label).replace(/ ARM$/, "")))].join("、")}。`;
+    $("#hero-dl span").textContent = `下载 ${SHORT[mine.platform] || mine.label} 版`;
+    $("#hero-dl").href = mine.url;
+    $("#hero-dl").rel = "noopener";
   }
 }
 
@@ -154,14 +151,24 @@ function renderLog(rels) {
 (async () => {
   // 账号入口：开放注册时显示“注册账号”
   fetch("/user/api/config").then((r) => r.json()).then((c) => {
-    $("#hero-signup").hidden = !c.allow_signup;
-  }).catch(() => { $("#hero-signup").hidden = true; });
+    if (c.allow_signup) {
+      $("#hero-signup").href = "/user/#register";
+      $("#hero-signup span").textContent = "注册账号";
+    }
+  }).catch(() => { /* 保留快速开始入口 */ });
 
   let rels = [];
   try {
-    const r = await fetch("/api/releases").then((res) => res.json());
+    const res = await fetch("/api/releases");
+    if (!res.ok) throw new Error();
+    const r = await res.json();
     rels = r.releases || [];
-  } catch { /* 显示空状态 */ }
+  } catch {
+    $("#dl-empty").hidden = false;
+    $("#dl-empty").textContent = "无法加载安装包，请稍后刷新页面。";
+    $("#log").textContent = "无法加载更新日志。";
+    return;
+  }
   const latest = rels[0];
   let mine = null;
   if (latest) {

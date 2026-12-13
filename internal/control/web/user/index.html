@@ -3,60 +3,60 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>MeshNet</title>
+<title>MeshNet · 用户控制台</title>
+<link rel="icon" href="/assets/mark.svg">
+<link rel="stylesheet" href="/assets/base.css">
 <link rel="stylesheet" href="/user/app.css">
-<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Ccircle cx='16' cy='16' r='5' fill='%231D2A33'/%3E%3Ccircle cx='5' cy='8' r='3' fill='%231F7A5C'/%3E%3Ccircle cx='27' cy='9' r='3' fill='%231F7A5C'/%3E%3Ccircle cx='16' cy='28' r='3' fill='%23B7791F'/%3E%3C/svg%3E">
 </head>
-<body>
+<body class="user">
 
 <!-- 登录 / 注册 -->
 <main id="login-view" class="login" hidden>
-  <div class="login-card">
-    <svg class="login-mark" viewBox="0 0 64 64" aria-hidden="true">
-      <line x1="32" y1="32" x2="10" y2="16" class="l-relay"/>
-      <line x1="32" y1="32" x2="54" y2="18" class="l-relay"/>
-      <line x1="10" y1="16" x2="54" y2="18" class="l-direct"/>
-      <line x1="32" y1="32" x2="32" y2="56" class="l-relay"/>
-      <rect x="26" y="26" width="12" height="12" rx="2" class="n-relay"/>
-      <circle cx="10" cy="16" r="5" class="n-on"/>
-      <circle cx="54" cy="18" r="5" class="n-on"/>
-      <circle cx="32" cy="56" r="5" class="n-on"/>
-    </svg>
-    <h1 id="login-title">登录 MeshNet</h1>
-    <p class="login-note" id="login-note" hidden></p>
+  <div class="login-layout">
+    <div class="login-cover">
+      <a class="brand" href="/" aria-label="MeshNet 首页">MeshNet</a>
+      <img src="/assets/network.svg" width="720" height="552" alt="">
+      <h2>我的网络</h2>
+      <p>在任意一台电脑上登录，连接你的其他设备。</p>
+    </div>
+    <div class="login-card">
+      <h1 id="login-title">登录 MeshNet</h1>
+      <p class="login-note" id="login-note" hidden></p>
 
-    <form id="login-form" autocomplete="on">
-      <label>用户名
-        <input name="user" autocomplete="username" required autofocus>
-      </label>
-      <label>密码
-        <input name="password" type="password" autocomplete="current-password" required>
-      </label>
-      <p class="form-error" id="login-error" role="alert"></p>
-      <button class="btn btn-primary" type="submit">登录</button>
-      <p class="login-hint" id="to-register-line" hidden>还没有账号？<button type="button" class="btn-text" id="to-register">注册</button></p>
-    </form>
+      <form id="login-form" autocomplete="on">
+        <label>用户名
+          <input name="user" autocomplete="username" placeholder="请输入用户名" required autofocus>
+        </label>
+        <label>密码
+          <input name="password" type="password" autocomplete="current-password" placeholder="请输入密码" required>
+        </label>
+        <p class="form-error" id="login-error" role="alert"></p>
+        <button class="btn btn-primary" type="submit">登录</button>
+        <p class="login-hint" id="to-register-line" hidden>还没有账号？<button type="button" class="btn-text" id="to-register">注册</button></p>
+      </form>
 
-    <form id="register-form" autocomplete="on" hidden>
-      <label>用户名
-        <input name="user" autocomplete="username" required maxlength="32">
-      </label>
-      <label>密码
-        <input name="password" type="password" autocomplete="new-password" required minlength="6">
-      </label>
-      <label>再次输入密码
-        <input name="password2" type="password" autocomplete="new-password" required minlength="6">
-      </label>
-      <p class="form-error" id="register-error" role="alert"></p>
-      <button class="btn btn-primary" type="submit">注册并登录</button>
-      <p class="login-hint">已有账号？<button type="button" class="btn-text" id="to-login">登录</button></p>
-    </form>
+      <form id="register-form" autocomplete="on" hidden>
+        <label>用户名
+          <input name="user" autocomplete="username" placeholder="请输入用户名" required maxlength="32">
+        </label>
+        <label>密码
+          <input name="password" type="password" autocomplete="new-password" placeholder="至少 6 个字符" required minlength="6">
+        </label>
+        <label>再次输入密码
+          <input name="password2" type="password" autocomplete="new-password" placeholder="至少 6 个字符" required minlength="6">
+        </label>
+        <p class="form-error" id="register-error" role="alert"></p>
+        <button class="btn btn-primary" type="submit">注册并登录</button>
+        <p class="login-hint">已有账号？<button type="button" class="btn-text" id="to-login">登录</button></p>
+      </form>
+    </div>
   </div>
 </main>
 
 <!-- 批准设备登录 -->
 <main id="authorize-view" class="login" hidden>
   <div class="login-card authorize">
+    <a class="brand" href="/" aria-label="MeshNet 首页">MeshNet</a>
     <h1>批准设备登录</h1>
     <div id="auth-body">
       <p class="auth-lead">一台设备正在请求登录你的账号 <strong id="auth-user"></strong>。批准后，它会加入你的网络，能访问你的其他设备。</p>
@@ -83,15 +83,15 @@
 <!-- 主界面 -->
 <div id="app-view" hidden>
   <header class="topbar">
-    <div class="brand">MeshNet</div>
+    <a class="brand" href="/" aria-label="MeshNet 首页">MeshNet</a>
     <nav class="tabs" aria-label="主导航">
-      <a href="#devices" data-tab="devices">我的设备</a>
-      <a href="#account" data-tab="account">账号</a>
+      <a href="#devices" data-tab="devices"><svg class="icon" aria-hidden="true"><use href="/assets/icons.svg#devices"/></svg>我的设备</a>
+      <a href="#account" data-tab="account"><svg class="icon" aria-hidden="true"><use href="/assets/icons.svg#settings"/></svg>账号设置</a>
     </nav>
+    <a class="cross-link" id="admin-link" href="/admin/" hidden>管理后台<svg class="icon" aria-hidden="true"><use href="/assets/icons.svg#arrow"/></svg></a>
     <div class="who">
-      <a class="btn-text btn-on-dark" id="admin-link" href="/admin/" hidden>管理后台</a>
       <span id="me"></span>
-      <button class="btn-text btn-on-dark" id="logout">退出</button>
+      <button id="logout" title="退出登录" aria-label="退出登录"><svg class="icon" aria-hidden="true"><use href="/assets/icons.svg#logout"/></svg></button>
     </div>
   </header>
 
@@ -100,31 +100,44 @@
     <div class="toolbar">
       <h2>我的设备</h2>
       <span class="toolbar-sub" id="device-count"></span>
+      <button id="toggle-add" class="btn btn-primary" aria-expanded="false" aria-controls="add-guide" hidden><svg class="icon" aria-hidden="true"><use href="/assets/icons.svg#plus"/></svg>添加设备</button>
     </div>
-    <div class="panel table-wrap" id="devices-table">
+    <div class="panel table-wrap" id="devices-table" hidden>
+      <div class="filters">
+        <div class="search"><svg class="icon" aria-hidden="true"><use href="/assets/icons.svg#search"/></svg><input type="search" id="device-filter" placeholder="搜索设备名、IP、域名" aria-label="筛选设备"></div>
+        <select id="device-status" aria-label="在线状态">
+          <option value="all">全部状态</option>
+          <option value="online">在线</option>
+          <option value="offline">离线</option>
+        </select>
+      </div>
       <table>
         <thead>
-          <tr><th>设备</th><th>虚拟 IP</th><th>状态</th><th>客户端版本</th><th>到其他设备的连接</th><th>最后在线</th><th><span class="sr">操作</span></th></tr>
+          <tr><th>设备</th><th>虚拟 IP</th><th>状态</th><th>客户端版本</th><th>连接方式</th><th>最后在线</th><th class="actions">操作</th></tr>
         </thead>
         <tbody id="device-rows"></tbody>
       </table>
+      <p class="empty" id="devices-empty" hidden>没有符合条件的设备。</p>
     </div>
-
-    <div class="panel add-device">
-      <h2 id="add-title">添加设备</h2>
+    <div class="panel add-device" id="add-guide" hidden>
+      <div class="guide-intro">
+        <h2 id="add-title">添加设备</h2>
+        <img src="/assets/network.svg" width="720" height="552" alt="">
+        <a class="btn btn-primary" href="/#download"><svg class="icon" aria-hidden="true"><use href="/assets/icons.svg#download"/></svg>下载客户端</a>
+      </div>
       <ol class="steps">
         <li>
-          <h3>下载客户端</h3>
-          <p>Windows、macOS、Linux 各有对应的安装包，向服务管理员获取。</p>
+          <h3>安装 MeshNet</h3>
+          <p>在要加入网络的电脑上安装客户端，按提示允许启动后台服务。</p>
         </li>
         <li>
-          <h3>在设备上运行</h3>
-          <p>需要管理员权限（Windows 右键"以管理员身份运行"，macOS / Linux 用 <code>sudo</code>）。Windows 也可以直接双击 <code>MeshNet.bat</code>。</p>
-          <pre class="cmd"><code id="up-cmd"></code></pre>
+          <h3>登录同一个账号</h3>
+          <p>在客户端选择“在浏览器中登录”。使用命令行时，可运行以下命令连接当前服务器。</p>
+          <div class="cmd"><code id="up-cmd"></code><button id="copy-command" aria-label="复制命令" title="复制命令"><svg class="icon" aria-hidden="true"><use href="/assets/icons.svg#copy"/></svg></button></div>
         </li>
         <li>
-          <h3>在浏览器中批准</h3>
-          <p>客户端会自动打开浏览器并显示授权码，核对无误后点"批准登录"。设备随后会出现在这个页面上，并分到一个虚拟 IP。</p>
+          <h3>批准设备登录</h3>
+          <p>核对两边的授权码，确认一致后点击“批准登录”。新设备和分配的虚拟 IP 会自动显示在这里。</p>
         </li>
       </ol>
     </div>
@@ -132,7 +145,7 @@
 
   <!-- 账号 -->
   <section class="page" id="page-account" hidden>
-    <div class="toolbar"><h2>账号</h2></div>
+    <div class="toolbar"><h2>账号设置</h2></div>
     <div class="panel account-facts">
       <dl class="facts">
         <dt>用户名</dt><dd id="acct-name"></dd>

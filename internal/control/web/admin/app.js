@@ -44,6 +44,7 @@ let me = null;
 
 function showLogin() {
   me = null;
+  resetDevices();
   stopPolling();
   $("#app-view").hidden = true;
   $("#login-view").hidden = false;
@@ -100,11 +101,11 @@ async function route() {
     else tab.removeAttribute("aria-current");
   }
   stopPolling();
-  await refresh();
   // 概览和设备页每 10 秒自动刷新
   if (current === "overview" || current === "devices" || current === "relays") {
     pollTimer = setInterval(() => { if (!document.hidden) refresh(); }, 10000);
   }
+  await refresh();
 }
 
 window.addEventListener("hashchange", () => { if (me) route(); });
@@ -112,7 +113,7 @@ window.addEventListener("hashchange", () => { if (me) route(); });
 async function refresh() {
   try {
     if (current === "overview") renderOverview(await api("GET", "/overview"));
-    else if (current === "devices") renderDevices(await api("GET", "/devices"));
+    else if (current === "devices") renderDeviceList(await api("GET", "/devices"));
     else if (current === "users") renderUsers(await api("GET", "/users"));
     else if (current === "relays") renderRelays(await api("GET", "/relays"));
     else if (current === "releases") renderReleases(await api("GET", "/releases"));
@@ -124,17 +125,27 @@ async function refresh() {
 
 // ---------- 概览 ----------
 
+$("#refresh-overview").addEventListener("click", async (e) => {
+  const button = e.currentTarget;
+  button.disabled = true;
+  try { await refresh(); } finally { button.disabled = false; }
+});
+
 function renderOverview(o) {
-  const facts = $("#facts");
-  const row = (k, v, cls) => [h("dt", null, k), h("dd", { class: cls }, v)];
-  facts.replaceChildren(
-    ...row("账号", o.admins ? `${o.users}（${o.admins} 个管理员）` : o.users),
-    ...row("设备", o.devices),
-    ...row("在线设备", o.online),
-    ...row("直连的设备对", o.direct_links, "direct"),
-    ...row("经中继的设备对", o.relay_links, "relay"),
-    ...row("中继已转发", fmtBytes(o.relay_bytes)),
-    ...row("开放注册", o.allow_signup ? "开启" : "关闭"),
+  const metric = (name, label, value, unit = "") => h("div", { class: "panel metric" },
+    h("div", null, icon(name), label), h("strong", null, value, h("small", null, unit)));
+  $("#metrics").replaceChildren(
+    metric("devices", "在线设备", o.online, " / " + o.devices + " 台"),
+    metric("link", "直连设备对", o.direct_links),
+    metric("relays", "中继设备对", o.relay_links),
+    metric("network", "中继转发流量", fmtBytes(o.relay_bytes)),
+  );
+  const row = (k, v) => [h("dt", null, k), h("dd", null, v)];
+  $("#facts").replaceChildren(
+    ...row("账号总数", h("a", { href: "#users" }, o.users)),
+    ...row("管理员", o.admins),
+    ...row("离线设备", o.devices - o.online),
+    ...row("开放注册", h("a", { href: "#settings" }, o.allow_signup ? "已开启" : "已关闭")),
   );
 
   const events = $("#events");
@@ -153,7 +164,7 @@ function renderOverview(o) {
 function drawTopology(devs) {
   const svg = $("#topo");
   $("#topo-empty").hidden = devs.length > 0;
-  svg.style.display = devs.length ? "" : "none";
+  svg.classList.toggle("empty-graph", !devs.length);
   svg.replaceChildren();
   if (!devs.length) return;
 
@@ -211,9 +222,21 @@ function drawTopology(devs) {
 
   // 中继节点
   nodesG.append(
-    s("rect", { x: cx - 13, y: cy - 13, width: 26, height: 26, rx: 3, class: "n-relay" }),
-    s("text", { x: cx, y: cy + 32, "text-anchor": "middle", class: "hub-label" }, "中继服务器"));
+    s("rect", { x: cx - 19, y: cy - 19, width: 38, height: 38, rx: 10, class: "n-relay" }),
+    s("use", { href: "/assets/icons.svg#relays", x: cx - 11, y: cy - 11, width: 22, height: 22, class: "hub-icon" }),
+    s("text", { x: cx, y: cy + 39, "text-anchor": "middle", class: "hub-label" }, "中继服务器"));
 
+  // 按中英文字符宽度截断标签，完整名称仍可在提示中查看。
+  const shortName = (name, width) => {
+    let used = 0;
+    let prefix = "";
+    for (const ch of name) {
+      used += ch.charCodeAt(0) > 255 ? 2 : 1;
+      if (used > width) return prefix + "…";
+      prefix += ch;
+    }
+    return name;
+  };
   // 设备节点与标签
   for (const d of devs) {
     const p = pos.get(d.id);
@@ -230,7 +253,7 @@ function drawTopology(devs) {
     else if (cos < -0.35) anchor = "end";
     else ly += sin > 0 ? 10 : -18;
     labelsG.append(
-      s("text", { x: lx, y: ly, "text-anchor": anchor, class: "label" + (d.online ? "" : " off") }, d.name),
+      s("text", { x: lx, y: ly, "text-anchor": anchor, class: "label" + (d.online ? "" : " off") }, shortName(d.name, 12), s("title", null, d.name)),
       s("text", { x: lx, y: ly + 15, "text-anchor": anchor, class: "sub" }, d.ip));
   }
 
@@ -241,7 +264,7 @@ function drawTopology(devs) {
       const r = R * 0.5;
       labelsG.append(s("text", {
         x: cx + r * Math.cos(mid), y: cy + r * Math.sin(mid) + 4, "text-anchor": "middle", class: "account",
-      }, g.user));
+      }, shortName(g.user, 12), s("title", null, g.user)));
     }
   }
 
@@ -250,42 +273,13 @@ function drawTopology(devs) {
 
 // ---------- 设备 ----------
 
-let lastDevices = [];
-
-function renderDevices(devs) {
-  lastDevices = devs;
-  const q = $("#device-filter").value.trim().toLowerCase();
-  const list = q ? devs.filter((d) =>
-    [d.name, d.user, d.ip, osName(d.os)].some((v) => String(v).toLowerCase().includes(q))) : devs;
-  $("#devices-empty").hidden = list.length > 0;
-  $("#device-rows").replaceChildren(...list.map(deviceRow));
-}
-
-$("#device-filter").addEventListener("input", () => renderDevices(lastDevices));
-
 function deviceRow(d) {
-  let via;
-  if (!d.online) via = h("span", { class: "cell-sub" }, "—");
-  else if (!d.peers.length) via = h("span", { class: "cell-sub" },
-    d.endpoints.length ? "暂无其他在线设备" : "客户端未上报（旧版本）");
-  else via = h("div", { class: "via-list" }, d.peers.map((p) =>
-    h("span", {
-      class: "via " + (p.direct ? "direct" : "relay"),
-      title: p.addr ? (p.direct ? p.addr : `直连 ${p.addr} 丢包过多，暂走中继`) : "",
-    },
-      `${p.direct ? "直连" : "中继"} ${p.name}`,
-      p.direct && p.latency_ms ? `  ${Math.round(p.latency_ms)} ms` : "",
-      p.loss_pct >= 1 ? `  丢包 ${Math.round(p.loss_pct)}%` : "",
-      p.copies > 1 ? `  ×${p.copies} 发包` : "")));
-
-  if (d.online && d.nat) via = h("div", null, via, h("span", { class: "cell-sub" }, "NAT：" + natName(d.nat) + (d.ipv6 ? "，IPv6 可用" : "") + (d.portmap ? "，端口映射 " + d.portmap : "") + (d.home_relay ? "，常驻中继 " + d.home_relay : "")));
-
   return h("tr", null,
-    h("td", null, d.name, h("span", { class: "cell-sub" }, [osName(d.os), d.dns_name, d.version && "v" + d.version].filter(Boolean).join("  ·  ")), routesInfo(d)),
+    deviceIdentity(d, true),
     h("td", null, d.user),
-    h("td", { class: "ip" }, d.ip),
+    h("td", { class: "ip" }, address(d.ip, "虚拟 IP")),
     h("td", null, h("span", { class: "state" + (d.online ? "" : " off") }, d.online ? "在线" : "离线")),
-    h("td", null, via),
+    h("td", null, connectionInfo(d)),
     h("td", { class: "num" }, fmtBytes(d.relay_sent + d.relay_received)),
     h("td", null, d.online ? "现在" : fmtAgo(d.last_seen)),
     h("td", { class: "actions" },
@@ -350,7 +344,7 @@ function relayCert(r) {
 function renderRelays(d) {
   $("#relay-bin-missing").hidden = d.bin_ok;
   $("#relay-bin-path").textContent = d.bin_dir + "/meshrelay-linux-amd64";
-  $("#relay-rows").replaceChildren(...d.relays.map((r) => {
+  replaceRows($("#relay-rows"), d.relays.map((r) => {
     const sub = r.builtin ? ["内置于控制服务器，所有设备始终连接"]
       : [[r.code, r.url].join("  ·  "), [r.version && "v" + r.version, r.arch, r.addr, r.hostname].filter(Boolean).join("  ·  ")].filter(Boolean);
     const lat = Object.entries(r.latency || {}).sort((a, b) => a[1] - b[1]);
@@ -477,7 +471,7 @@ async function deleteRelay(r) {
 // ---------- 账号 ----------
 
 function renderUsers(users) {
-  $("#user-rows").replaceChildren(...users.map((u) => {
+  replaceRows($("#user-rows"), users.map((u) => {
     const self = u.name === me;
     const actions = [h("button", { class: "btn-text", onclick: () => resetPassword(u) }, "重置密码")];
     if (!self) {

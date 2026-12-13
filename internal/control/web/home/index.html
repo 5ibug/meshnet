@@ -3,161 +3,100 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>MeshNet：把分散各处的电脑连成一个局域网</title>
-<meta name="description" content="MeshNet 让家里、公司和路上的电脑像在同一个局域网：固定地址、用名字访问，能直连就直连，连不上自动中继，WireGuard 加密。">
+<title>MeshNet · 跨设备私有组网</title>
+<meta name="description" content="MeshNet 把家里、公司和路上的设备连成一个私有局域网。固定地址、按名称访问，优先直连，自动中继，全程 WireGuard 加密。">
+<link rel="icon" href="/assets/mark.svg">
+<link rel="stylesheet" href="/assets/base.css">
 <link rel="stylesheet" href="/assets/home.css">
-<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%231D2A33'/%3E%3Cpath d='M16 17L7 9M16 17l9-8M7 9h18M16 17v8' stroke='%23fff' stroke-width='2.2'/%3E%3Ccircle cx='7' cy='9' r='3' fill='%23fff'/%3E%3Ccircle cx='25' cy='9' r='3' fill='%23fff'/%3E%3Ccircle cx='16' cy='25' r='3' fill='%23fff'/%3E%3Crect x='13' y='14' width='6' height='6' rx='1' fill='%231D2A33' stroke='%23fff' stroke-width='1.6'/%3E%3C/svg%3E">
 </head>
 <body>
-
-<header class="top">
-  <a class="logo" href="/" aria-label="MeshNet 首页">
-    <svg viewBox="0 0 64 64" aria-hidden="true">
-      <line x1="32" y1="34" x2="12" y2="16"/><line x1="32" y1="34" x2="52" y2="16"/>
-      <line x1="12" y1="16" x2="52" y2="16"/><line x1="32" y1="34" x2="32" y2="54"/>
-      <circle cx="12" cy="16" r="6"/><circle cx="52" cy="16" r="6"/><circle cx="32" cy="54" r="6"/>
-      <rect x="25" y="27" width="14" height="14" rx="2" class="hub"/>
-    </svg>
-    MeshNet
-  </a>
-  <nav class="nav" aria-label="页面导航">
-    <a href="#start">怎么开始</a>
-    <a href="#download">下载</a>
-    <a href="#changelog">更新日志</a>
-  </nav>
-  <a class="nav-account" href="/user/" id="nav-account">登录</a>
+<header>
+  <div class="wrap top">
+    <a class="brand" href="/" aria-label="MeshNet 首页">MeshNet</a>
+    <nav aria-label="页面导航">
+      <a href="#features">功能特性</a>
+      <a href="#start">快速开始</a>
+      <a href="#download">客户端下载</a>
+      <a href="#changelog">更新日志</a>
+    </nav>
+    <a class="btn login" href="/user/">登录控制台<svg class="icon" aria-hidden="true"><use href="/assets/icons.svg#arrow"/></svg></a>
+  </div>
 </header>
-
 <main>
   <section class="hero">
-    <div class="hero-text">
-      <h1>把分散各处的电脑，<br>连成一个局域网</h1>
-      <p class="lead">每台设备有固定的地址和名字，比如 <code>nas.mesh</code>。远程桌面、共享文件、访问家里的 NAS，都像在同一间屋子里。</p>
-      <p class="lead-2">能直连就直连，连不上自动走中继，数据全程 WireGuard 加密。</p>
-      <div class="cta">
-        <a class="btn-dl" id="hero-dl" href="#download">下载 MeshNet</a>
-        <a class="cta-alt" id="hero-signup" href="/user/#register">注册账号</a>
+    <div class="wrap intro">
+      <div class="hero-text">
+        <a class="version" id="hero-version" href="#changelog" hidden></a>
+        <h1>把各处的设备，<br><span>连成一个局域网</span></h1>
+        <p class="lead">在路上访问家里的 NAS，在家连接办公室电脑。<br>用设备名就能远程办公、共享文件或 SSH 登录。</p>
+        <div class="cta">
+          <a class="btn btn-primary" id="hero-dl" href="#download"><svg class="icon" aria-hidden="true"><use href="/assets/icons.svg#download"/></svg><span>下载 MeshNet</span></a>
+          <a class="btn" id="hero-signup" href="#start"><span>快速开始</span><svg class="icon" aria-hidden="true"><use href="/assets/icons.svg#arrow"/></svg></a>
+        </div>
+        <a class="systems" href="#download" id="hero-note">支持 macOS、Windows 和 Linux</a>
       </div>
-      <p class="cta-note" id="hero-note">支持 macOS、Windows 和 Linux。</p>
+      <img class="illustration" src="/assets/network.svg" alt="组网示意图，笔记本、家庭 NAS、云服务器和办公电脑通过 MeshNet 互联" width="720" height="552">
     </div>
-
-    <figure class="map" aria-label="示意图：四台设备通过 MeshNet 互联，三台之间直连，使用手机热点的笔记本经中继连接">
-      <svg id="map" viewBox="0 0 560 440" role="img">
-        <title>设备连接示意</title>
-        <!-- 网络环境的分区底色 -->
-        <g class="zones">
-          <rect x="16" y="24" width="196" height="132" rx="10"/>
-          <rect x="348" y="24" width="196" height="132" rx="10"/>
-          <rect x="16" y="284" width="196" height="132" rx="10"/>
-          <rect x="348" y="284" width="196" height="132" rx="10"/>
-          <text x="30" y="46">家庭宽带</text>
-          <text x="362" y="46">公司网络</text>
-          <text x="30" y="306">机房</text>
-          <text x="362" y="306">手机热点（对称型 NAT）</text>
-        </g>
-
-        <!-- 先经中继连通 -->
-        <g class="relays">
-          <line class="relay r1" x1="114" y1="100" x2="280" y2="220"/>
-          <line class="relay r2" x1="446" y1="100" x2="280" y2="220"/>
-          <line class="relay r3" x1="114" y1="360" x2="280" y2="220"/>
-          <line class="relay r4 keep" x1="446" y1="360" x2="280" y2="220"/>
-        </g>
-
-        <!-- 随后打通直连 -->
-        <g class="directs">
-          <line class="direct d1" x1="114" y1="100" x2="446" y2="100" pathLength="1"/>
-          <line class="direct d2" x1="114" y1="100" x2="114" y2="360" pathLength="1"/>
-          <path class="direct d3" d="M446 100 Q 340 340 114 360" pathLength="1"/>
-        </g>
-        <g class="tags">
-          <text class="tag-direct t1" x="280" y="90" text-anchor="middle">直连 3 ms</text>
-          <text class="tag-direct t2" x="104" y="234" text-anchor="end">直连 5 ms</text>
-          <text class="tag-direct t3" x="268" y="330" text-anchor="middle">直连 9 ms</text>
-          <text class="tag-relay t4" x="372" y="266" text-anchor="start">经中继</text>
-        </g>
-
-        <!-- 中继服务器 -->
-        <g class="hubnode">
-          <rect x="262" y="202" width="36" height="36" rx="4"/>
-          <text x="280" y="190" text-anchor="middle">中继</text>
-        </g>
-
-        <!-- 设备 -->
-        <g class="dev">
-          <circle cx="114" cy="100" r="11"/>
-          <text x="114" y="130" text-anchor="middle" class="dn">macmini.mesh</text>
-          <text x="114" y="146" text-anchor="middle" class="ip">10.88.0.1</text>
-        </g>
-        <g class="dev">
-          <circle cx="446" cy="100" r="11"/>
-          <text x="446" y="130" text-anchor="middle" class="dn">office-pc.mesh</text>
-          <text x="446" y="146" text-anchor="middle" class="ip">10.88.0.2</text>
-        </g>
-        <g class="dev">
-          <circle cx="114" cy="360" r="11"/>
-          <text x="114" y="390" text-anchor="middle" class="dn">nas.mesh</text>
-          <text x="114" y="406" text-anchor="middle" class="ip">10.88.0.3</text>
-        </g>
-        <g class="dev">
-          <circle cx="446" cy="360" r="11"/>
-          <text x="446" y="390" text-anchor="middle" class="dn">laptop.mesh</text>
-          <text x="446" y="406" text-anchor="middle" class="ip">10.88.0.4</text>
-        </g>
-      </svg>
-      <figcaption class="legend">
-        <span class="lg-direct">直连</span>
-        <span class="lg-relay">经中继</span>
-      </figcaption>
-    </figure>
   </section>
-
-  <section class="section" id="start">
-    <h2>怎么开始</h2>
+  <section class="wrap features" id="features" aria-label="功能特性">
+    <article>
+      <svg class="icon" aria-hidden="true"><use href="/assets/icons.svg#link"/></svg>
+      <h3>优先点对点直连</h3><p>设备间直接传输数据。无法直连时，自动切换到中继。</p>
+    </article>
+    <article>
+      <svg class="icon" aria-hidden="true"><use href="/assets/icons.svg#shield"/></svg>
+      <h3>端到端加密</h3><p>WireGuard 全程加密，中继服务器也看不到传输内容。</p>
+    </article>
+    <article>
+      <svg class="icon" aria-hidden="true"><use href="/assets/icons.svg#globe"/></svg>
+      <h3>固定地址与域名</h3><p>每台设备都有固定 IP，也可以用 <code>nas.mesh</code> 这样的名字访问。</p>
+    </article>
+    <article>
+      <svg class="icon" aria-hidden="true"><use href="/assets/icons.svg#network"/></svg>
+      <h3>子网路由</h3><p>通过一台已授权的设备，访问同一局域网里的打印机和 NAS。</p>
+    </article>
+  </section>
+  <section class="wrap section" id="start">
+    <h2>快速开始</h2>
     <ol class="steps">
       <li>
-        <h3>下载并打开</h3>
-        <p>macOS 把 MeshNet.app 拖进“应用程序”；Windows 解压后双击 <code>meshnet-gui.exe</code>。第一次打开时安装后台服务，需要输入一次管理员密码。</p>
+        <h3>安装客户端</h3>
+        <p>在要连接的设备上<a href="#download">下载 MeshNet</a>。macOS 将应用拖到“应用程序”，Windows 运行安装程序。首次启动时按提示安装后台服务。</p>
       </li>
       <li>
-        <h3>在浏览器里批准这台设备</h3>
-        <p>窗口里点“在浏览器中登录”，登录账号，核对授权码后点“批准登录”。还没有账号可以在同一个页面注册。</p>
+        <h3>登录并批准设备</h3>
+        <p>在客户端选择“在浏览器中登录”，用同一个账号登录。核对网页和设备上的授权码，确认一致后点击“批准登录”。</p>
       </li>
       <li>
-        <h3>用名字访问其他设备</h3>
-        <p>同一个账号下的设备会自动出现在列表里，直接用名字或地址访问：</p>
-        <pre class="term"><code><span class="pr">$</span> ping nas.mesh
-<span class="out">64 bytes from 10.88.0.3: time=4.8 ms</span>
-<span class="pr">$</span> ssh me@macmini.mesh</code></pre>
+        <h3>用设备名连接</h3>
+        <p>在<a href="/user/">我的设备</a>中查看地址。例如，连接名为 <code>nas</code> 的设备时，可以先测试网络是否连通。</p>
+        <pre class="term"><code><span>$</span> ping nas.mesh</code></pre>
       </li>
     </ol>
   </section>
-
-  <section class="section" id="download">
+  <section class="wrap section" id="download">
     <div class="sec-head">
-      <h2>下载</h2>
-      <p class="sec-sub" id="dl-version"></p>
+      <h2>客户端下载</h2>
+      <p id="dl-version"></p>
     </div>
     <div class="dl-table" id="dl-list" role="list"></div>
-    <p class="empty" id="dl-empty" hidden>还没有发布安装包，请稍后再来。</p>
+    <p class="empty" id="dl-empty" hidden>暂时没有安装包，请联系服务管理员。</p>
     <div class="cli" id="dl-cli" hidden>
-      <h3>在 Linux 服务器上用命令行安装</h3>
+      <h3>Linux 命令行安装</h3>
       <pre class="term"><code id="cli-cmd"></code></pre>
-      <p>没有浏览器的机器可以用已有账号的密码登录：<code>sudo meshnet login --user 你的账号</code>。</p>
+      <p>没有浏览器时，在登录命令末尾加上 <code>--user 你的账号</code>，按提示输入密码。</p>
     </div>
   </section>
-
-  <section class="section" id="changelog">
+  <section class="wrap section" id="changelog">
     <h2>更新日志</h2>
-    <div class="log" id="log"></div>
+    <div id="log"></div>
   </section>
 </main>
-
-<footer class="foot">
-  <span>MeshNet</span>
-  <a href="/user/">用户面板</a>
+<footer class="wrap">
+  <a class="brand" href="/">MeshNet</a>
+  <a href="/user/">用户控制台</a>
+  <a href="/admin/">管理后台</a>
 </footer>
-
 <div class="toast" id="toast" role="status" aria-live="polite"></div>
 <script src="/assets/home.js"></script>
 </body>
