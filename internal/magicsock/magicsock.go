@@ -69,9 +69,15 @@ var defaultExcludes = []netip.Prefix{
 	netip.MustParsePrefix("fc00::/7"),
 }
 
+// Relay 是经中继收发包的接口（relay.Client 或 relay.Manager）。
+type Relay interface {
+	Send(dst key.Public, pkt []byte) error
+	Recv() <-chan relay.Packet
+}
+
 type Options struct {
 	PrivateKey key.Private
-	Relay      *relay.Client
+	Relay      Relay
 	// ListenAddr 是 UDP 监听地址，默认 ":41700"（被占用时改用随机端口）。
 	// 指定具体 IP 时，本机候选地址只有这一个（测试用）。
 	ListenAddr string
@@ -94,7 +100,7 @@ type Conn struct {
 	opts  Options
 	priv  key.Private
 	self  key.Public
-	rc    *relay.Client
+	rc    Relay
 	pconn *net.UDPConn // DisableDirect 时为 nil
 	port  uint16
 

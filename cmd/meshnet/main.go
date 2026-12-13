@@ -606,11 +606,7 @@ func printStatus(s *client.Status) {
 		return
 	}
 	fmt.Printf("本机   %s  %v  %s（账号 %s，服务器 %s）\n", s.Self.Name, s.Self.IP, s.DNSName, s.User, s.Server)
-	relay := "已连接"
-	if !s.RelayConnected {
-		relay = "未连接（正在重连）"
-	}
-	fmt.Printf("中继   %s\n", relay)
+	fmt.Printf("中继   %s\n", s.RelaySummary())
 	if s.ListenPort != 0 {
 		pm := ""
 		if s.PortMap != "" {

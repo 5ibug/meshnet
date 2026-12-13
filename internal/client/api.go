@@ -97,6 +97,15 @@ func Report(ctx context.Context, server, token string, req protocol.ReportReques
 	return err
 }
 
+// RelayTicket 申请连接独立中继节点用的票据。
+func RelayTicket(ctx context.Context, server, token string) (*protocol.RelayTicketResponse, error) {
+	var resp protocol.RelayTicketResponse
+	if err := doJSON(ctx, "POST", server, "/api/relay-ticket", token, nil, &resp); err != nil {
+		return nil, err
+	}
+	return &resp, nil
+}
+
 func Logout(ctx context.Context, server, token string) error {
 	err := doJSON(ctx, "DELETE", server, "/api/device", token, nil, nil)
 	if errors.Is(err, errNoContent) {

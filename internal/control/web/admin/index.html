@@ -43,6 +43,7 @@
       <a href="#overview" data-tab="overview">概览</a>
       <a href="#devices" data-tab="devices">设备</a>
       <a href="#users" data-tab="users">账号</a>
+      <a href="#relays" data-tab="relays">中继</a>
       <a href="#releases" data-tab="releases">版本</a>
       <a href="#settings" data-tab="settings">设置</a>
     </nav>
@@ -115,6 +116,35 @@
           <tr><th>用户名</th><th>角色</th><th>状态</th><th>设备</th><th>注册时间</th><th><span class="sr">操作</span></th></tr>
         </thead>
         <tbody id="user-rows"></tbody>
+      </table>
+    </div>
+  </section>
+
+  <!-- 中继节点 -->
+  <section class="page" id="page-relays" hidden>
+    <div class="toolbar">
+      <h2>中继节点</h2>
+      <span class="toolbar-sub">打洞失败的设备经中继通信。客户端会测量到各节点的延迟，自动选最快的一个常驻。</span>
+    </div>
+    <p class="panel relay-warn" id="relay-bin-missing" hidden>服务器上没有找到节点程序 <code id="relay-bin-path"></code>，节点安装时会下载失败。请用新版服务端安装包重新运行 <code>install-server.sh</code>。</p>
+    <form class="panel create-user" id="create-relay">
+      <label>代号<input name="code" required maxlength="16" placeholder="hk" autocomplete="off" spellcheck="false"></label>
+      <label>名称<input name="name" required maxlength="32" placeholder="香港" autocomplete="off"></label>
+      <label class="relay-url-field">地址<input name="url" required placeholder="https://hk.mesh.example.com" autocomplete="off" spellcheck="false"></label>
+      <button class="btn btn-primary" type="submit">添加节点</button>
+    </form>
+    <div class="panel join-box" id="join-box" hidden>
+      <h3 id="join-title"></h3>
+      <p>在节点服务器上以 root 运行下面的命令。节点需要：Linux + systemd，地址中的域名已解析到这台服务器，TCP 80 和 443 端口开放（自动申请证书）。</p>
+      <div class="join-cmd"><code id="join-cmd"></code><button class="btn" type="button" id="join-copy">复制</button></div>
+      <p class="cell-sub" id="join-expires"></p>
+    </div>
+    <div class="panel table-wrap">
+      <table>
+        <thead>
+          <tr><th>节点</th><th>状态</th><th>连接数</th><th>常驻设备</th><th>转发流量</th><th>最后心跳</th><th><span class="sr">操作</span></th></tr>
+        </thead>
+        <tbody id="relay-rows"></tbody>
       </table>
     </div>
   </section>

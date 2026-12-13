@@ -23,9 +23,18 @@ const (
 	sendQueueLen = 512
 )
 
+// Identity 是一条中继连接认证后的身份。
+type Identity struct {
+	Key  key.Public
+	User string
+	// Issued / Expires 是票据的签发与到期时间（用设备令牌认证时为零值）。
+	// 到期时中继主动断开连接，客户端会换新票据重连。
+	Issued, Expires time.Time
+}
+
 type Server struct {
-	// Auth 根据设备令牌返回设备公钥与所属账号。
-	Auth         func(token string) (k key.Public, user string, ok bool)
+	// Auth 根据 Authorization: Bearer 后面的凭据（设备令牌或票据）返回连接身份。
+	Auth         func(token string) (Identity, bool)
 	OnConnect    func(k key.Public, session string)
 	OnDisconnect func(key.Public)
 	Logf         func(format string, args ...any)
@@ -67,6 +76,7 @@ func (s *Server) statLocked(k key.Public) *Stat {
 type sclient struct {
 	key     key.Public
 	user    string
+	id      Identity
 	session string
 	conn    net.Conn
 	out     chan []byte
@@ -87,7 +97,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	tok, _ := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
-	k, user, ok := s.Auth(tok)
+	id, ok := s.Auth(tok)
 	if !ok {
 		http.Error(w, "登录已失效", http.StatusUnauthorized)
 		return
@@ -107,8 +117,12 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	c := &sclient{key: k, user: user, session: r.Header.Get(protocol.RelaySessionHeader), conn: conn, out: make(chan []byte, sendQueueLen), done: make(chan struct{})}
+	c := &sclient{key: id.Key, user: id.User, id: id, session: r.Header.Get(protocol.RelaySessionHeader), conn: conn, out: make(chan []byte, sendQueueLen), done: make(chan struct{})}
 	s.register(c)
+	if !id.Expires.IsZero() {
+		t := time.AfterFunc(time.Until(id.Expires), c.close)
+		defer t.Stop()
+	}
 	go s.writeLoop(c)
 	s.readLoop(c, rw.Reader)
 	c.close()
@@ -156,6 +170,28 @@ func (s *Server) Kick(k key.Public) {
 	if c != nil {
 		c.close()
 	}
+}
+
+// KickWhere 断开所有满足条件的连接（用于吊销票据）。
+func (s *Server) KickWhere(f func(Identity) bool) {
+	s.mu.Lock()
+	var list []*sclient
+	for _, c := range s.clients {
+		if f(c.id) {
+			list = append(list, c)
+		}
+	}
+	s.mu.Unlock()
+	for _, c := range list {
+		c.close()
+	}
+}
+
+// Clients 返回当前连接数。
+func (s *Server) Clients() int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return len(s.clients)
 }
 
 func (s *Server) readLoop(c *sclient, br *bufio.Reader) {

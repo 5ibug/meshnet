@@ -333,7 +333,7 @@ func (m *model) header() string {
 	}
 	var info []string
 	if st.RelayConnected {
-		info = append(info, "中继 已连接")
+		info = append(info, "中继 "+st.RelaySummary())
 	} else {
 		info = append(info, sDanger.Render("中继 未连接"))
 	}

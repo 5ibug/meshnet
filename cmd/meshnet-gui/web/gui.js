@@ -153,7 +153,7 @@ function render(r) {
   $("#self-dns").onclick = () => copy(st.dns_name);
 
   const facts = [
-    ["中继", st.relay_connected ? "已连接" : "未连接", !st.relay_connected],
+    ["中继", relaySummary(st), !st.relay_connected],
     ["NAT", NAT[st.nat] || "探测中"],
     ["IPv6", st.ipv6 ? "可用" : "不可用"],
   ];
@@ -199,6 +199,17 @@ function routeParts(st) {
   const adv = st.advertise_routes || [];
   const approved = (st.self && st.self.routes) || [];
   return { on: adv.filter((r) => approved.includes(r)), pending: adv.filter((r) => !approved.includes(r)) };
+}
+
+// 中继：只有一个中继时显示"已连接"；有多个中继节点时显示常驻节点和延迟
+function relaySummary(st) {
+  if (!st.relay_connected) return "未连接";
+  const rs = st.relays || [];
+  if (!rs.length) return "已连接";
+  const lat = (r) => (r.latency_ms > 0 ? `${Math.round(r.latency_ms)}ms` : "测速中");
+  const home = rs.find((r) => r.home) || rs[0];
+  const others = rs.filter((r) => r !== home).map((r) => `${r.name} ${lat(r)}`);
+  return `${home.name} ${lat(home)}` + (others.length ? `（${others.join("，")}）` : "");
 }
 
 function routesSummary(st) {

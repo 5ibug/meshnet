@@ -34,10 +34,11 @@ type Packet struct {
 // Client 维持与中继的长连接，断线自动重连。
 type Client struct {
 	serverURL string
-	token     string
+	cred      func(context.Context) (string, error) // 返回 Authorization: Bearer 后面的凭据
 	session   string
 	logf      func(string, ...any)
 	recv      chan Packet
+	onChange  func() // 连接建立 / 断开时调用（可为 nil）
 
 	mu        sync.Mutex // 保护 conn 与写操作
 	conn      net.Conn
@@ -57,7 +58,17 @@ func (c *Client) Reconnect() {
 
 // session 是本进程的会话 ID，会通过控制面告知其他设备（可为空）。
 func NewClient(serverURL, token, session string, logf func(string, ...any)) *Client {
-	return &Client{serverURL: serverURL, token: token, session: session, logf: logf, recv: make(chan Packet, 1024)}
+	return newClient(serverURL, func(context.Context) (string, error) { return token, nil }, session, logf, make(chan Packet, 1024))
+}
+
+func newClient(serverURL string, cred func(context.Context) (string, error), session string, logf func(string, ...any), recv chan Packet) *Client {
+	return &Client{serverURL: serverURL, cred: cred, session: session, logf: logf, recv: recv}
+}
+
+func (c *Client) changed() {
+	if c.onChange != nil {
+		c.onChange()
+	}
 }
 
 func (c *Client) Recv() <-chan Packet { return c.recv }
@@ -128,6 +139,7 @@ func (c *Client) runOnce(ctx context.Context) error {
 	c.mu.Unlock()
 	c.connected.Store(true)
 	c.logf("中继已连接: %s", conn.RemoteAddr())
+	c.changed()
 
 	stop := context.AfterFunc(ctx, func() { conn.Close() })
 	defer stop()
@@ -137,6 +149,7 @@ func (c *Client) runOnce(ctx context.Context) error {
 		c.conn = nil
 		c.mu.Unlock()
 		conn.Close()
+		c.changed()
 	}()
 
 	done := make(chan struct{})
@@ -180,6 +193,10 @@ func (c *Client) dial(ctx context.Context) (net.Conn, *bufio.Reader, error) {
 	if err != nil {
 		return nil, nil, err
 	}
+	token, err := c.cred(ctx)
+	if err != nil {
+		return nil, nil, err
+	}
 	host := u.Host
 	if u.Port() == "" {
 		if u.Scheme == "https" {
@@ -212,7 +229,7 @@ func (c *Client) dial(ctx context.Context) (net.Conn, *bufio.Reader, error) {
 	req, _ := http.NewRequest("GET", u.JoinPath("/relay").String(), nil)
 	req.Header.Set("Upgrade", protocol.RelayUpgradeProto)
 	req.Header.Set("Connection", "Upgrade")
-	req.Header.Set("Authorization", "Bearer "+c.token)
+	req.Header.Set("Authorization", "Bearer "+token)
 	if c.session != "" {
 		req.Header.Set(protocol.RelaySessionHeader, c.session)
 	}

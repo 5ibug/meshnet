@@ -18,6 +18,7 @@ import (
 // GET    /api/netmap     获取网络地图（长轮询，?since=<版本号>）
 // DELETE /api/device     注销本设备（退出登录）
 // POST   /api/report     上报 P2P 候选地址与到各对端的连接方式
+// POST   /api/relay-ticket 获取连接独立中继节点用的票据
 // GET    /relay          升级为中继连接（Upgrade: meshnet-relay）
 //
 // 除 register 外，所有请求都带 Authorization: Bearer <设备令牌>。
@@ -96,7 +97,26 @@ type Node struct {
 	// Routes 是该设备转发的局域网网段（子网路由，已经账号主人批准）。
 	// 其他设备访问这些网段时经它转发。
 	Routes []netip.Prefix `json:"routes,omitempty"`
+	// HomeRelay 是对端当前常驻的中继区域 ID（见 RelayRegion），发给它的中继包应优先走这个区域。
+	// 0 或未知区域按 1（控制服务器内置中继）处理。旧版本客户端不上报，始终为 0。
+	HomeRelay int `json:"home_relay,omitempty"`
 }
+
+// RelayRegion 是一个中继区域（一个中继节点）。
+//
+// 区域 1 是控制服务器内置的中继，所有客户端始终连着它（在线状态以它为准）；
+// 其他区域是独立部署的 meshrelay 节点，客户端选延迟最低的一个作为常驻中继（home relay），
+// 发包时走对端的常驻中继，连不上时退回区域 1。
+type RelayRegion struct {
+	ID   int    `json:"id"`
+	Code string `json:"code"` // 简短代号，如 hk
+	Name string `json:"name"` // 显示名，如 香港
+	// URL 是中继节点地址，如 https://hk.mesh.example.com。区域 1 为空，表示与控制服务器相同。
+	URL string `json:"url,omitempty"`
+}
+
+// RelayRegionControl 是控制服务器内置中继的区域 ID。
+const RelayRegionControl = 1
 
 // NetMap 是客户端需要知道的全部网络信息。
 type NetMap struct {
@@ -105,6 +125,8 @@ type NetMap struct {
 	Prefix  netip.Prefix `json:"prefix"`
 	Self    Node         `json:"self"`
 	Peers   []Node       `json:"peers"`
+	// Relays 是可用的中继区域（第一个总是区域 1）。旧版本服务端没有这个字段，客户端按只有区域 1 处理。
+	Relays []RelayRegion `json:"relays,omitempty"`
 }
 
 // ReportRequest 是客户端定期上报的连接状态（POST /api/report）。
@@ -122,6 +144,17 @@ type ReportRequest struct {
 	Version string `json:"version,omitempty"`
 	// Routes 是本机申请转发的局域网网段（子网路由），需要账号主人在网页上批准后才生效。
 	Routes []netip.Prefix `json:"routes,omitempty"`
+	// HomeRelay 是本机当前常驻（已连上）的中继区域 ID。
+	HomeRelay int `json:"home_relay,omitempty"`
+	// RelayLatency 是本机到各中继区域的延迟（毫秒，键为区域 ID），只用于管理后台展示。
+	RelayLatency map[int]float64 `json:"relay_latency,omitempty"`
+}
+
+// RelayTicketResponse 是 POST /api/relay-ticket 的响应：客户端用票据连接独立中继节点。
+// 票据由控制服务器签名，中继节点离线验证，不需要访问控制服务器。
+type RelayTicketResponse struct {
+	Ticket  string    `json:"ticket"`
+	Expires time.Time `json:"expires"`
 }
 
 // PeerStatus 是本机到某个对端的连接方式。
@@ -161,3 +194,51 @@ const (
 	FrameHeaderLen  = 5
 	MaxFramePayload = 64 << 10
 )
+
+// RelayProbePath 用于测量到中继区域的延迟（GET，返回 204）。
+const RelayProbePath = "/relay/probe"
+
+// ---------- 中继节点（meshrelay）与控制服务器之间的协议 ----------
+//
+// POST /api/relay-node/join       用管理后台生成的一次性加入令牌换取节点凭据
+// POST /api/relay-node/heartbeat  定期上报状态，取回区域配置、票据公钥和吊销列表
+//
+// heartbeat 带 Authorization: Relay <节点 ID>:<节点密钥>。
+
+type RelayJoinRequest struct {
+	Token    string `json:"token"`
+	Hostname string `json:"hostname"`
+	Version  string `json:"version"`
+}
+
+type RelayJoinResponse struct {
+	ID     int    `json:"id"`
+	Secret string `json:"secret"`
+}
+
+type RelayHeartbeatRequest struct {
+	Version string `json:"version"`
+	Clients int    `json:"clients"` // 当前连接数
+	// Stats 是各设备经本节点转发的累计字节数（节点进程启动以来），键为设备公钥。
+	Stats map[string]RelayStat `json:"stats,omitempty"`
+}
+
+type RelayStat struct {
+	Sent     uint64 `json:"sent"`
+	Received uint64 `json:"received"`
+}
+
+type RelayHeartbeatResponse struct {
+	Region RelayRegion `json:"region"`
+	// Enabled 为 false 表示节点已在管理后台停用：不再下发给客户端，节点可以继续运行。
+	Enabled bool `json:"enabled"`
+	// TicketKey 是验证客户端票据用的 Ed25519 公钥（base64）。
+	TicketKey string `json:"ticket_key"`
+	// Revoked 是最近被注销 / 停用的设备：在 Time 之前签发的票据一律无效，已有连接要断开。
+	Revoked []RelayRevocation `json:"revoked,omitempty"`
+}
+
+type RelayRevocation struct {
+	NodeKey key.Public `json:"node_key"`
+	Time    time.Time  `json:"time"`
+}

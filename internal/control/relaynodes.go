@@ -1,0 +1,670 @@
+package control
+
+import (
+	"crypto/ed25519"
+	"crypto/rand"
+	"crypto/sha256"
+	"crypto/subtle"
+	_ "embed"
+	"encoding/base64"
+	"encoding/hex"
+	"encoding/json"
+	"fmt"
+	"io"
+	"net/http"
+	"net/url"
+	"os"
+	"path/filepath"
+	"regexp"
+	"sort"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/5ibug/meshnet/internal/key"
+	"github.com/5ibug/meshnet/internal/protocol"
+	"github.com/5ibug/meshnet/internal/relay"
+)
+
+// 多中继：控制服务器内置的中继是区域 1；其他区域是独立部署的 meshrelay 节点。
+//
+// 管理员在后台添加节点（代号、名称、地址），得到一条一次性加入命令；在节点服务器上运行后，
+// 节点用加入令牌换取长期凭据，之后定期发送心跳，取回区域配置、票据公钥和吊销列表。
+// 客户端用控制服务器签发的票据连接节点，节点离线验证票据。
+
+const (
+	relayJoinTTL = 24 * time.Hour
+	// 超过这么久没有心跳的节点不再下发给客户端（节点每 30 秒发一次心跳）。
+	relayAliveTimeout = 90 * time.Second
+	// 吊销记录保留时间：超过票据有效期后旧票据本来就失效了。
+	revokeKeep = relay.TicketTTL + time.Hour
+)
+
+type relayNodeRec struct {
+	ID          int       `json:"id"`
+	Code        string    `json:"code"`
+	Name        string    `json:"name"`
+	URL         string    `json:"url"`
+	Enabled     bool      `json:"enabled"`
+	SecretHash  string    `json:"secret_hash,omitempty"`
+	JoinHash    string    `json:"join_hash,omitempty"`
+	JoinExpires time.Time `json:"join_expires,omitempty"`
+	Hostname    string    `json:"hostname,omitempty"` // 加入时节点上报的主机名
+	Created     time.Time `json:"created"`
+}
+
+// relayNodeState 是节点的运行状态（只在内存中）。
+type relayNodeState struct {
+	last    time.Time
+	version string
+	clients int
+	addr    string
+	stats   map[key.Public]relay.Stat
+	offline bool // 已记录过"失去联系"事件
+}
+
+func (n *relayNodeRec) region() protocol.RelayRegion {
+	return protocol.RelayRegion{ID: n.ID, Code: n.Code, Name: n.Name, URL: n.URL}
+}
+
+func (s *Server) registerRelayNodes() {
+	s.mux.HandleFunc("POST /api/relay-ticket", s.handleRelayTicket)
+	s.mux.HandleFunc("POST /api/relay-node/join", s.handleRelayJoin)
+	s.mux.HandleFunc("POST /api/relay-node/heartbeat", s.handleRelayHeartbeat)
+	s.mux.HandleFunc("GET "+protocol.RelayProbePath, func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusNoContent)
+	})
+	s.mux.HandleFunc("GET /relay/install.sh", s.handleRelayInstallScript)
+	s.mux.HandleFunc("GET /relay/download/{file}", s.handleRelayDownload)
+
+	s.mux.HandleFunc("GET /admin/api/relays", s.requireAdmin(s.adminListRelays))
+	s.mux.HandleFunc("POST /admin/api/relays", s.requireAdmin(s.adminCreateRelay))
+	s.mux.HandleFunc("PATCH /admin/api/relays/{id}", s.requireAdmin(s.adminUpdateRelay))
+	s.mux.HandleFunc("DELETE /admin/api/relays/{id}", s.requireAdmin(s.adminDeleteRelay))
+	s.mux.HandleFunc("POST /admin/api/relays/{id}/join", s.requireAdmin(s.adminRelayJoinToken))
+}
+
+// initTicketKey 确保有票据签名密钥（首次启动时生成并保存）。
+func (s *Server) initTicketKeyLocked() {
+	if s.ticketKey != nil {
+		return
+	}
+	_, priv, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		panic(err)
+	}
+	s.ticketKey = priv
+	s.saveLocked()
+}
+
+func (s *Server) ticketPublicKey() string {
+	return base64.StdEncoding.EncodeToString(s.ticketKey.Public().(ed25519.PublicKey))
+}
+
+// ---------- 客户端：申请票据 ----------
+
+func (s *Server) handleRelayTicket(w http.ResponseWriter, r *http.Request) {
+	s.mu.Lock()
+	d := s.deviceByTokenLocked(r)
+	if d == nil {
+		s.mu.Unlock()
+		writeErr(w, http.StatusUnauthorized, "登录已失效")
+		return
+	}
+	now := time.Now()
+	t := relay.Ticket{NodeKey: d.NodeKey, User: d.User, Issued: now.Unix(), Expires: now.Add(relay.TicketTTL).Unix()}
+	tok := relay.SignTicket(s.ticketKey, t)
+	s.mu.Unlock()
+	writeJSON(w, http.StatusOK, protocol.RelayTicketResponse{Ticket: tok, Expires: time.Unix(t.Expires, 0)})
+}
+
+// kick 断开设备的所有中继连接：内置中继立即断开，独立节点在下次心跳时断开（票据同时作废）。
+// 调用时不能持有 s.mu。
+func (s *Server) kick(k key.Public) {
+	s.relay.Kick(k)
+	s.mu.Lock()
+	if s.revoked == nil {
+		s.revoked = map[key.Public]time.Time{}
+	}
+	s.revoked[k] = time.Now()
+	s.mu.Unlock()
+}
+
+// ---------- 节点：加入与心跳 ----------
+
+func (s *Server) handleRelayJoin(w http.ResponseWriter, r *http.Request) {
+	var req protocol.RelayJoinRequest
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<16)).Decode(&req); err != nil || req.Token == "" {
+		writeErr(w, http.StatusBadRequest, "请求格式错误")
+		return
+	}
+	h := hashToken(req.Token)
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	var n *relayNodeRec
+	for _, x := range s.relayNodes {
+		if x.JoinHash != "" && subtle.ConstantTimeCompare([]byte(x.JoinHash), []byte(h)) == 1 {
+			n = x
+		}
+	}
+	if n == nil || time.Now().After(n.JoinExpires) {
+		writeErr(w, http.StatusUnauthorized, "加入令牌无效或已过期，请在管理后台重新生成加入命令")
+		return
+	}
+	secret := randHex(32)
+	n.SecretHash, n.JoinHash, n.JoinExpires = hashToken(secret), "", time.Time{}
+	n.Hostname = sanitizeHostname(req.Hostname)
+	s.saveLocked()
+	s.eventLocked("relay", "", fmt.Sprintf("中继节点 %s（%s）已加入，主机 %s，版本 %s", n.Name, n.Code, n.Hostname, req.Version))
+	writeJSON(w, http.StatusOK, protocol.RelayJoinResponse{ID: n.ID, Secret: secret})
+}
+
+func sanitizeHostname(h string) string {
+	h = strings.TrimSpace(h)
+	if len(h) > 64 {
+		h = h[:64]
+	}
+	return strings.Map(func(r rune) rune {
+		if r < 0x20 || r == 0x7f {
+			return -1
+		}
+		return r
+	}, h)
+}
+
+// relayNodeByAuthLocked 校验 Authorization: Relay <ID>:<密钥>。
+func (s *Server) relayNodeByAuthLocked(r *http.Request) *relayNodeRec {
+	cred, ok := strings.CutPrefix(r.Header.Get("Authorization"), "Relay ")
+	if !ok {
+		return nil
+	}
+	idStr, secret, ok := strings.Cut(cred, ":")
+	id, err := strconv.Atoi(idStr)
+	if !ok || err != nil || secret == "" {
+		return nil
+	}
+	n := s.relayNodes[id]
+	if n == nil || n.SecretHash == "" || subtle.ConstantTimeCompare([]byte(n.SecretHash), []byte(hashToken(secret))) != 1 {
+		return nil
+	}
+	return n
+}
+
+func (s *Server) handleRelayHeartbeat(w http.ResponseWriter, r *http.Request) {
+	var req protocol.RelayHeartbeatRequest
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 8<<20)).Decode(&req); err != nil {
+		writeErr(w, http.StatusBadRequest, "请求格式错误")
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	n := s.relayNodeByAuthLocked(r)
+	if n == nil {
+		writeErr(w, http.StatusUnauthorized, "节点凭据无效（节点可能已被删除），请在管理后台重新生成加入命令")
+		return
+	}
+	st := s.relayState[n.ID]
+	if st == nil {
+		st = &relayNodeState{}
+		s.relayState[n.ID] = st
+	}
+	if st.last.IsZero() || time.Since(st.last) > relayAliveTimeout {
+		s.eventLocked("relay", "", fmt.Sprintf("中继节点 %s 上线", n.Name))
+	}
+	st.last, st.version, st.clients, st.offline = time.Now(), req.Version, req.Clients, false
+	st.addr = clientIP(r)
+	st.stats = map[key.Public]relay.Stat{}
+	for ks, v := range req.Stats {
+		if k, err := key.ParsePublic(ks); err == nil {
+			st.stats[k] = relay.Stat{BytesSent: v.Sent, BytesReceived: v.Received}
+		}
+	}
+	s.checkRelaysLocked()
+
+	resp := protocol.RelayHeartbeatResponse{Region: n.region(), Enabled: n.Enabled, TicketKey: s.ticketPublicKey()}
+	cutoff := time.Now().Add(-revokeKeep)
+	for k, t := range s.revoked {
+		if t.Before(cutoff) {
+			delete(s.revoked, k)
+			continue
+		}
+		resp.Revoked = append(resp.Revoked, protocol.RelayRevocation{NodeKey: k, Time: t})
+	}
+	writeJSON(w, http.StatusOK, resp)
+}
+
+// ---------- 下发给客户端的中继列表 ----------
+
+func (s *Server) relayAliveLocked(n *relayNodeRec) bool {
+	st := s.relayState[n.ID]
+	return n.Enabled && n.URL != "" && st != nil && time.Since(st.last) < relayAliveTimeout
+}
+
+// relayRegionsLocked 返回下发给客户端的中继区域（只有区域 1 时返回 nil，网络地图与旧版本保持一致）。
+func (s *Server) relayRegionsLocked() []protocol.RelayRegion {
+	var out []protocol.RelayRegion
+	for _, n := range s.relayNodes {
+		if s.relayAliveLocked(n) {
+			out = append(out, n.region())
+		}
+	}
+	if len(out) == 0 {
+		return nil
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].ID < out[j].ID })
+	return append([]protocol.RelayRegion{{ID: protocol.RelayRegionControl, Code: "main", Name: "主服务器"}}, out...)
+}
+
+// checkRelaysLocked 在可用节点集合变化时通知所有设备更新网络地图。
+func (s *Server) checkRelaysLocked() {
+	sig := ""
+	for _, r := range s.relayRegionsLocked() {
+		sig += fmt.Sprintf("%d|%s|%s|%s;", r.ID, r.Code, r.Name, r.URL)
+	}
+	if sig == s.relaySig {
+		return
+	}
+	s.relaySig = sig
+	for name := range s.users {
+		s.bumpLocked(name)
+	}
+}
+
+// relayWatch 定期检查节点心跳是否超时。
+func (s *Server) relayWatch() {
+	t := time.NewTicker(15 * time.Second)
+	defer t.Stop()
+	for {
+		select {
+		case <-s.stop:
+			return
+		case <-t.C:
+		}
+		s.mu.Lock()
+		for _, n := range s.relayNodes {
+			if st := s.relayState[n.ID]; st != nil && !st.last.IsZero() && time.Since(st.last) > relayAliveTimeout && !st.offline {
+				st.offline = true
+				s.eventLocked("relay", "", fmt.Sprintf("中继节点 %s 失去联系", n.Name))
+			}
+		}
+		s.checkRelaysLocked()
+		s.mu.Unlock()
+	}
+}
+
+// relayStatsLocked 合并内置中继与各节点上报的流量统计。
+func (s *Server) relayStatsLocked() map[key.Public]relay.Stat {
+	out := s.relay.Stats()
+	for _, st := range s.relayState {
+		for k, v := range st.stats {
+			cur := out[k]
+			cur.BytesSent += v.BytesSent
+			cur.BytesReceived += v.BytesReceived
+			out[k] = cur
+		}
+	}
+	return out
+}
+
+// relayNameLocked 返回区域的显示名。
+func (s *Server) relayNameLocked(id int) string {
+	if n := s.relayNodes[id]; n != nil {
+		return n.Name
+	}
+	return "主服务器"
+}
+
+// ---------- 管理后台 ----------
+
+var relayCodeRe = regexp.MustCompile(`^[a-z][a-z0-9-]{0,15}$`)
+
+type adminRelay struct {
+	ID          int                `json:"id"`
+	Code        string             `json:"code"`
+	Name        string             `json:"name"`
+	URL         string             `json:"url"`
+	Builtin     bool               `json:"builtin,omitempty"`
+	Enabled     bool               `json:"enabled"`
+	Joined      bool               `json:"joined"`
+	Online      bool               `json:"online"`
+	LastSeen    time.Time          `json:"last_seen,omitzero"`
+	Version     string             `json:"version,omitempty"`
+	Addr        string             `json:"addr,omitempty"`
+	Hostname    string             `json:"hostname,omitempty"`
+	Clients     int                `json:"clients"`
+	HomeDevices int                `json:"home_devices"` // 以它为常驻中继的在线设备数
+	Bytes       uint64             `json:"bytes"`        // 累计转发字节数（节点进程启动以来）
+	JoinExpires time.Time          `json:"join_expires,omitzero"`
+	Latency     map[string]float64 `json:"latency,omitempty"` // 各设备到它的延迟（毫秒），按设备名
+}
+
+func (s *Server) adminRelaysLocked() []adminRelay {
+	homes := map[int]int{}
+	latency := map[int]map[string]float64{}
+	for k, rep := range s.reports {
+		if !s.online[k] {
+			continue
+		}
+		h := rep.HomeRelay
+		if s.relayNodes[h] == nil {
+			h = protocol.RelayRegionControl
+		}
+		homes[h]++
+		if d := s.devices[k]; d != nil {
+			for id, ms := range rep.RelayLatency {
+				if latency[id] == nil {
+					latency[id] = map[string]float64{}
+				}
+				latency[id][d.User+"/"+d.Name] = ms
+			}
+		}
+	}
+	var builtinBytes uint64
+	for _, st := range s.relay.Stats() {
+		builtinBytes += st.BytesSent
+	}
+	out := []adminRelay{{
+		ID: protocol.RelayRegionControl, Code: "main", Name: "主服务器", Builtin: true, Enabled: true, Joined: true, Online: true,
+		Clients: s.relay.Clients(), HomeDevices: homes[protocol.RelayRegionControl], Bytes: builtinBytes,
+		Latency: latency[protocol.RelayRegionControl],
+	}}
+	ids := make([]int, 0, len(s.relayNodes))
+	for id := range s.relayNodes {
+		ids = append(ids, id)
+	}
+	sort.Ints(ids)
+	for _, id := range ids {
+		n := s.relayNodes[id]
+		ar := adminRelay{ID: n.ID, Code: n.Code, Name: n.Name, URL: n.URL, Enabled: n.Enabled, Joined: n.SecretHash != "",
+			Hostname: n.Hostname, HomeDevices: homes[n.ID], Latency: latency[n.ID]}
+		if n.JoinHash != "" && time.Now().Before(n.JoinExpires) {
+			ar.JoinExpires = n.JoinExpires
+		}
+		if st := s.relayState[n.ID]; st != nil {
+			ar.LastSeen, ar.Version, ar.Addr, ar.Clients = st.last, st.version, st.addr, st.clients
+			ar.Online = time.Since(st.last) < relayAliveTimeout
+			for _, v := range st.stats {
+				ar.Bytes += v.BytesSent
+			}
+		}
+		out = append(out, ar)
+	}
+	return out
+}
+
+func (s *Server) adminListRelays(w http.ResponseWriter, r *http.Request, admin string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	writeJSON(w, http.StatusOK, map[string]any{
+		"relays":  s.adminRelaysLocked(),
+		"bin_ok":  s.relayBinariesOK(),
+		"bin_dir": s.relayBinDir(),
+	})
+}
+
+type relayInput struct {
+	Code    *string `json:"code"`
+	Name    *string `json:"name"`
+	URL     *string `json:"url"`
+	Enabled *bool   `json:"enabled"`
+}
+
+// validate 规范化并校验输入，返回错误提示。
+func (in *relayInput) validate() string {
+	if in.Code != nil {
+		*in.Code = strings.ToLower(strings.TrimSpace(*in.Code))
+		if !relayCodeRe.MatchString(*in.Code) || *in.Code == "main" {
+			return "代号只能用小写字母、数字和连字符，以字母开头，最多 16 个字符（如 hk、sg、us-west）"
+		}
+	}
+	if in.Name != nil {
+		*in.Name = strings.TrimSpace(*in.Name)
+		if *in.Name == "" || len([]rune(*in.Name)) > 32 {
+			return "名称不能为空，最多 32 个字符"
+		}
+	}
+	if in.URL != nil {
+		u, err := url.Parse(strings.TrimRight(strings.TrimSpace(*in.URL), "/"))
+		if err != nil || (u.Scheme != "https" && u.Scheme != "http") || u.Host == "" || u.Path != "" || u.RawQuery != "" || u.User != nil {
+			return "地址格式错误，应为 https://域名（如 https://hk.mesh.example.com）"
+		}
+		*in.URL = u.String()
+	}
+	return ""
+}
+
+func (s *Server) adminCreateRelay(w http.ResponseWriter, r *http.Request, admin string) {
+	var in relayInput
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<16)).Decode(&in); err != nil || in.Code == nil || in.Name == nil || in.URL == nil {
+		writeErr(w, http.StatusBadRequest, "请填写代号、名称和地址")
+		return
+	}
+	if msg := in.validate(); msg != "" {
+		writeErr(w, http.StatusBadRequest, msg)
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if msg := s.relayConflictLocked(0, in.Code, in.URL); msg != "" {
+		writeErr(w, http.StatusConflict, msg)
+		return
+	}
+	id := protocol.RelayRegionControl + 1
+	for x := range s.relayNodes {
+		if x >= id {
+			id = x + 1
+		}
+	}
+	n := &relayNodeRec{ID: id, Code: *in.Code, Name: *in.Name, URL: *in.URL, Enabled: true, Created: time.Now()}
+	if in.Enabled != nil {
+		n.Enabled = *in.Enabled
+	}
+	token := s.newJoinTokenLocked(n)
+	s.relayNodes[id] = n
+	s.saveLocked()
+	s.eventLocked("admin", admin, fmt.Sprintf("管理员 %s 添加了中继节点 %s（%s）", admin, n.Name, n.URL))
+	writeJSON(w, http.StatusOK, s.joinInfoLocked(r, n, token))
+}
+
+func (s *Server) relayConflictLocked(self int, code, u *string) string {
+	for _, x := range s.relayNodes {
+		if x.ID == self {
+			continue
+		}
+		if code != nil && x.Code == *code {
+			return "代号已被节点 " + x.Name + " 使用"
+		}
+		if u != nil && x.URL == *u {
+			return "地址已被节点 " + x.Name + " 使用"
+		}
+	}
+	return ""
+}
+
+func (s *Server) newJoinTokenLocked(n *relayNodeRec) string {
+	token := randHex(32)
+	n.JoinHash, n.JoinExpires = hashToken(token), time.Now().Add(relayJoinTTL)
+	return token
+}
+
+type relayJoinInfo struct {
+	Relay   adminRelay `json:"relay"`
+	Token   string     `json:"token"`
+	Command string     `json:"command"`
+	Expires time.Time  `json:"expires"`
+}
+
+func (s *Server) joinInfoLocked(r *http.Request, n *relayNodeRec, token string) relayJoinInfo {
+	base := s.baseURL(r)
+	cmd := fmt.Sprintf("curl -fsSL %s/relay/install.sh | sudo bash -s -- --join %s", base, token)
+	var ar adminRelay
+	for _, x := range s.adminRelaysLocked() {
+		if x.ID == n.ID {
+			ar = x
+		}
+	}
+	return relayJoinInfo{Relay: ar, Token: token, Command: cmd, Expires: n.JoinExpires}
+}
+
+func (s *Server) relayByPathLocked(w http.ResponseWriter, r *http.Request) *relayNodeRec {
+	id, _ := strconv.Atoi(r.PathValue("id"))
+	n := s.relayNodes[id]
+	if n == nil {
+		writeErr(w, http.StatusNotFound, "中继节点不存在")
+	}
+	return n
+}
+
+func (s *Server) adminUpdateRelay(w http.ResponseWriter, r *http.Request, admin string) {
+	var in relayInput
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<16)).Decode(&in); err != nil {
+		writeErr(w, http.StatusBadRequest, "请求格式错误")
+		return
+	}
+	if msg := in.validate(); msg != "" {
+		writeErr(w, http.StatusBadRequest, msg)
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	n := s.relayByPathLocked(w, r)
+	if n == nil {
+		return
+	}
+	if msg := s.relayConflictLocked(n.ID, in.Code, in.URL); msg != "" {
+		writeErr(w, http.StatusConflict, msg)
+		return
+	}
+	var changes []string
+	if in.Code != nil && *in.Code != n.Code {
+		n.Code = *in.Code
+		changes = append(changes, "代号改为 "+n.Code)
+	}
+	if in.Name != nil && *in.Name != n.Name {
+		changes = append(changes, "名称改为 "+*in.Name)
+		n.Name = *in.Name
+	}
+	if in.URL != nil && *in.URL != n.URL {
+		n.URL = *in.URL
+		changes = append(changes, "地址改为 "+n.URL)
+	}
+	if in.Enabled != nil && *in.Enabled != n.Enabled {
+		n.Enabled = *in.Enabled
+		if n.Enabled {
+			changes = append(changes, "启用")
+		} else {
+			changes = append(changes, "停用")
+		}
+	}
+	if len(changes) > 0 {
+		s.saveLocked()
+		s.checkRelaysLocked()
+		s.eventLocked("admin", admin, fmt.Sprintf("管理员 %s 修改了中继节点 %s：%s", admin, n.Name, strings.Join(changes, "，")))
+	}
+	for _, x := range s.adminRelaysLocked() {
+		if x.ID == n.ID {
+			writeJSON(w, http.StatusOK, x)
+		}
+	}
+}
+
+func (s *Server) adminDeleteRelay(w http.ResponseWriter, r *http.Request, admin string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	n := s.relayByPathLocked(w, r)
+	if n == nil {
+		return
+	}
+	delete(s.relayNodes, n.ID)
+	delete(s.relayState, n.ID)
+	s.saveLocked()
+	s.checkRelaysLocked()
+	s.eventLocked("admin", admin, fmt.Sprintf("管理员 %s 删除了中继节点 %s", admin, n.Name))
+	w.WriteHeader(http.StatusNoContent)
+}
+
+func (s *Server) adminRelayJoinToken(w http.ResponseWriter, r *http.Request, admin string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	n := s.relayByPathLocked(w, r)
+	if n == nil {
+		return
+	}
+	token := s.newJoinTokenLocked(n)
+	s.saveLocked()
+	s.eventLocked("admin", admin, fmt.Sprintf("管理员 %s 为中继节点 %s 生成了加入命令", admin, n.Name))
+	writeJSON(w, http.StatusOK, s.joinInfoLocked(r, n, token))
+}
+
+// ---------- 节点安装脚本与程序下载 ----------
+
+//go:embed relay-install.sh
+var relayInstallScript string
+
+func (s *Server) handleRelayInstallScript(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Content-Type", "text/x-shellscript; charset=utf-8")
+	script := strings.ReplaceAll(relayInstallScript, "__MESHNET_SERVER__", s.baseURL(r))
+	w.Write([]byte(script))
+}
+
+var relayBinRe = regexp.MustCompile(`^meshrelay-linux-(amd64|arm64)(\.sha256)?$`)
+
+func (s *Server) relayBinDir() string {
+	if s.opts.RelayBinDir != "" {
+		return s.opts.RelayBinDir
+	}
+	return "/usr/local/share/meshnet"
+}
+
+// relayBinariesOK 报告节点程序是否已放到下载目录（管理后台据此提示）。
+func (s *Server) relayBinariesOK() bool {
+	_, err := os.Stat(filepath.Join(s.relayBinDir(), "meshrelay-linux-amd64"))
+	return err == nil
+}
+
+func (s *Server) handleRelayDownload(w http.ResponseWriter, r *http.Request) {
+	name := r.PathValue("file")
+	m := relayBinRe.FindStringSubmatch(name)
+	if m == nil {
+		http.NotFound(w, r)
+		return
+	}
+	bin := filepath.Join(s.relayBinDir(), "meshrelay-linux-"+m[1])
+	if m[2] != "" {
+		sum, err := fileSHA256(bin)
+		if err != nil {
+			http.NotFound(w, r)
+			return
+		}
+		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+		fmt.Fprintf(w, "%s  meshrelay-linux-%s\n", sum, m[1])
+		return
+	}
+	f, err := os.Open(bin)
+	if err != nil {
+		http.NotFound(w, r)
+		return
+	}
+	defer f.Close()
+	fi, err := f.Stat()
+	if err != nil {
+		http.NotFound(w, r)
+		return
+	}
+	w.Header().Set("Content-Type", "application/octet-stream")
+	w.Header().Set("Content-Disposition", "attachment; filename="+name)
+	http.ServeContent(w, r, name, fi.ModTime(), f)
+}
+
+func fileSHA256(path string) (string, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return "", err
+	}
+	defer f.Close()
+	h := sha256.New()
+	if _, err := io.Copy(h, f); err != nil {
+		return "", err
+	}
+	return hex.EncodeToString(h.Sum(nil)), nil
+}

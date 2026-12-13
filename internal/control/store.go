@@ -28,9 +28,10 @@ type store struct {
 	devices  map[string]string
 	releases map[string]string
 	settings map[string]string
+	relays   map[string]string
 }
 
-const schemaVersion = 2
+const schemaVersion = 3
 
 var migrations = []string{
 	// 1：初始结构
@@ -78,6 +79,19 @@ var migrations = []string{
 	// 2：子网路由（设备申请的网段 / 已批准的网段，逗号分隔）
 	`ALTER TABLE devices ADD COLUMN routes TEXT NOT NULL DEFAULT '';
 	ALTER TABLE devices ADD COLUMN approved_routes TEXT NOT NULL DEFAULT '';`,
+	// 3：独立中继节点
+	`CREATE TABLE relay_nodes (
+		id           INTEGER PRIMARY KEY,
+		code         TEXT NOT NULL UNIQUE,
+		name         TEXT NOT NULL,
+		url          TEXT NOT NULL,
+		enabled      INTEGER NOT NULL DEFAULT 1,
+		secret_hash  TEXT NOT NULL DEFAULT '',
+		join_hash    TEXT NOT NULL DEFAULT '',
+		join_expires TEXT NOT NULL DEFAULT '',
+		hostname     TEXT NOT NULL DEFAULT '',
+		created      TEXT NOT NULL DEFAULT ''
+	);`,
 }
 
 // dbPath 返回数据库文件路径。兼容旧参数：-data xxx.json 时使用同目录下的 xxx.db。
@@ -248,12 +262,37 @@ func (st *store) load() (*persisted, error) {
 		return nil, err
 	}
 
+	rows, err = st.db.Query(`SELECT id, code, name, url, enabled, secret_hash, join_hash, join_expires, hostname, created FROM relay_nodes`)
+	if err != nil {
+		return nil, err
+	}
+	for rows.Next() {
+		n := &relayNodeRec{}
+		var exp, created string
+		if err := rows.Scan(&n.ID, &n.Code, &n.Name, &n.URL, &n.Enabled, &n.SecretHash, &n.JoinHash, &exp, &n.Hostname, &created); err != nil {
+			rows.Close()
+			return nil, err
+		}
+		n.JoinExpires, n.Created = parseTime(exp), parseTime(created)
+		p.RelayNodes = append(p.RelayNodes, n)
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+
+	p.Settings = &settings{}
 	var allow string
 	switch err := st.db.QueryRow(`SELECT value FROM settings WHERE key = 'allow_signup'`).Scan(&allow); {
 	case err == nil:
 		b := allow == "1"
-		p.Settings = &settings{AllowSignup: &b}
+		p.Settings.AllowSignup = &b
 	case !errors.Is(err, sql.ErrNoRows):
+		return nil, err
+	}
+	switch err := st.db.QueryRow(`SELECT value FROM settings WHERE key = 'ticket_key'`).Scan(&p.Settings.TicketKey); {
+	case err == nil, errors.Is(err, sql.ErrNoRows):
+	default:
 		return nil, err
 	}
 
@@ -264,7 +303,10 @@ func (st *store) load() (*persisted, error) {
 
 // remember 记录 p 中每一行的摘要，作为“数据库当前内容”。
 func (st *store) remember(p *persisted) {
-	st.users, st.devices, st.releases, st.settings = map[string]string{}, map[string]string{}, map[string]string{}, map[string]string{}
+	st.users, st.devices, st.releases, st.settings, st.relays = map[string]string{}, map[string]string{}, map[string]string{}, map[string]string{}, map[string]string{}
+	for _, n := range p.RelayNodes {
+		st.relays[strconv.Itoa(n.ID)] = sig(n)
+	}
 	for _, u := range p.Users {
 		st.users[u.Name] = userSig(u)
 	}
@@ -274,16 +316,31 @@ func (st *store) remember(p *persisted) {
 	for _, r := range p.Releases {
 		st.releases[r.Version] = releaseSig(r)
 	}
-	if p.Settings != nil && p.Settings.AllowSignup != nil {
-		st.settings["allow_signup"] = boolStr(*p.Settings.AllowSignup)
+	for k, v := range settingsMap(p.Settings) {
+		st.settings[k] = v
 	}
+}
+
+// settingsMap 把设置转为 settings 表中的键值。
+func settingsMap(s *settings) map[string]string {
+	m := map[string]string{}
+	if s == nil {
+		return m
+	}
+	if s.AllowSignup != nil {
+		m["allow_signup"] = boolStr(*s.AllowSignup)
+	}
+	if s.TicketKey != "" {
+		m["ticket_key"] = s.TicketKey
+	}
+	return m
 }
 
 // ---------- 写入 ----------
 
 // save 把 p 与上次写入的内容比对，只写入变化的行。失败时整个事务回滚，摘要保持不变，下次保存会重试。
 func (st *store) save(p *persisted) error {
-	users, devices, releases, sets := map[string]string{}, map[string]string{}, map[string]string{}, map[string]string{}
+	users, devices, releases, sets, relays := map[string]string{}, map[string]string{}, map[string]string{}, map[string]string{}, map[string]string{}
 	tx, err := st.db.Begin()
 	if err != nil {
 		return err
@@ -365,9 +422,7 @@ func (st *store) save(p *persisted) error {
 		}
 	}
 
-	if p.Settings != nil && p.Settings.AllowSignup != nil {
-		sets["allow_signup"] = boolStr(*p.Settings.AllowSignup)
-	}
+	sets = settingsMap(p.Settings)
 	for k, v := range sets {
 		if st.settings[k] != v {
 			if _, err := tx.Exec(`INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)`, k, v); err != nil {
@@ -376,10 +431,35 @@ func (st *store) save(p *persisted) error {
 		}
 	}
 
+	// 中继节点：先删除消失的（代号有 UNIQUE 约束，新节点可能复用被删节点的代号）
+	ids2 := map[string]bool{}
+	for _, n := range p.RelayNodes {
+		ids2[strconv.Itoa(n.ID)] = true
+	}
+	for id := range st.relays {
+		if !ids2[id] {
+			if _, err := tx.Exec(`DELETE FROM relay_nodes WHERE id = ?`, id); err != nil {
+				return err
+			}
+		}
+	}
+	for _, n := range p.RelayNodes {
+		id, sg := strconv.Itoa(n.ID), sig(n)
+		relays[id] = sg
+		if st.relays[id] == sg {
+			continue
+		}
+		if _, err := tx.Exec(`INSERT OR REPLACE INTO relay_nodes (id, code, name, url, enabled, secret_hash, join_hash, join_expires, hostname, created)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+			n.ID, n.Code, n.Name, n.URL, n.Enabled, n.SecretHash, n.JoinHash, fmtTime(n.JoinExpires), n.Hostname, fmtTime(n.Created)); err != nil {
+			return fmt.Errorf("保存中继节点 %s: %w", n.Name, err)
+		}
+	}
+
 	if err := tx.Commit(); err != nil {
 		return err
 	}
-	st.users, st.devices, st.releases, st.settings = users, devices, releases, sets
+	st.users, st.devices, st.releases, st.settings, st.relays = users, devices, releases, sets, relays
 	return nil
 }
 

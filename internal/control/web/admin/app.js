@@ -81,7 +81,7 @@ $("#logout").addEventListener("click", async () => {
 
 // ---------- 路由与刷新 ----------
 
-const PAGES = ["overview", "devices", "users", "releases", "settings"];
+const PAGES = ["overview", "devices", "users", "relays", "releases", "settings"];
 let current = "overview";
 let pollTimer = null;
 
@@ -102,7 +102,7 @@ async function route() {
   stopPolling();
   await refresh();
   // 概览和设备页每 10 秒自动刷新
-  if (current === "overview" || current === "devices") {
+  if (current === "overview" || current === "devices" || current === "relays") {
     pollTimer = setInterval(() => { if (!document.hidden) refresh(); }, 10000);
   }
 }
@@ -114,6 +114,7 @@ async function refresh() {
     if (current === "overview") renderOverview(await api("GET", "/overview"));
     else if (current === "devices") renderDevices(await api("GET", "/devices"));
     else if (current === "users") renderUsers(await api("GET", "/users"));
+    else if (current === "relays") renderRelays(await api("GET", "/relays"));
     else if (current === "releases") renderReleases(await api("GET", "/releases"));
     else if (current === "settings") renderSettings(await api("GET", "/settings"));
   } catch (e) {
@@ -277,7 +278,7 @@ function deviceRow(d) {
       p.loss_pct >= 1 ? `  丢包 ${Math.round(p.loss_pct)}%` : "",
       p.copies > 1 ? `  ×${p.copies} 发包` : "")));
 
-  if (d.online && d.nat) via = h("div", null, via, h("span", { class: "cell-sub" }, "NAT：" + natName(d.nat) + (d.ipv6 ? "，IPv6 可用" : "") + (d.portmap ? "，端口映射 " + d.portmap : "")));
+  if (d.online && d.nat) via = h("div", null, via, h("span", { class: "cell-sub" }, "NAT：" + natName(d.nat) + (d.ipv6 ? "，IPv6 可用" : "") + (d.portmap ? "，端口映射 " + d.portmap : "") + (d.home_relay ? "，常驻中继 " + d.home_relay : "")));
 
   return h("tr", null,
     h("td", null, d.name, h("span", { class: "cell-sub" }, [osName(d.os), d.dns_name, d.version && "v" + d.version].filter(Boolean).join("  ·  ")), routesInfo(d)),
@@ -309,6 +310,118 @@ async function removeDevice(d) {
     ok: "移除设备", danger: true,
   });
   if (ok) act(() => api("DELETE", "/devices/" + encodeURIComponent(d.id)), `已移除设备 ${d.name}`);
+}
+
+// ---------- 中继节点 ----------
+
+function relayState(r) {
+  if (r.builtin) return h("span", { class: "state" }, "在线");
+  if (!r.joined) return h("span", { class: "state off" }, "等待加入");
+  if (!r.online) return h("span", { class: "state off" }, r.last_seen ? "失去联系" : "离线");
+  if (!r.enabled) return h("span", { class: "state off" }, "已停用");
+  return h("span", { class: "state" }, "在线");
+}
+
+function renderRelays(d) {
+  $("#relay-bin-missing").hidden = d.bin_ok;
+  $("#relay-bin-path").textContent = d.bin_dir + "/meshrelay-linux-amd64";
+  $("#relay-rows").replaceChildren(...d.relays.map((r) => {
+    const sub = r.builtin ? ["内置于控制服务器，所有设备始终连接"]
+      : [[r.code, r.url].join("  ·  "), [r.version && "v" + r.version, r.addr, r.hostname].filter(Boolean).join("  ·  ")].filter(Boolean);
+    const lat = Object.entries(r.latency || {}).sort((a, b) => a[1] - b[1]);
+    const latTitle = lat.length ? "各设备到此节点的延迟：\n" + lat.map(([n, ms]) => `${n}  ${Math.round(ms)} ms`).join("\n") : null;
+    const actions = r.builtin ? [] : [
+      h("button", { class: "btn-text", onclick: () => relayJoin(r) }, r.joined ? "重新加入" : "加入命令"),
+      h("button", { class: "btn-text", onclick: () => editRelay(r, "name") }, "重命名"),
+      h("button", { class: "btn-text", onclick: () => editRelay(r, "url") }, "修改地址"),
+      h("button", { class: "btn-text", onclick: () => setRelayEnabled(r, !r.enabled) }, r.enabled ? "停用" : "启用"),
+      h("button", { class: "btn-text danger", onclick: () => deleteRelay(r) }, "删除"),
+    ];
+    let state = relayState(r);
+    if (!r.builtin && r.join_expires) state = h("div", null, state, h("span", { class: "cell-sub" }, "加入命令 " + fmtTime(r.join_expires) + " 前有效"));
+    return h("tr", null,
+      h("td", null, r.name, sub.map((line) => h("span", { class: "cell-sub" }, line))),
+      h("td", null, state),
+      h("td", { class: "num" }, r.online ? String(r.clients) : "—"),
+      h("td", { class: "num", title: latTitle }, String(r.home_devices)),
+      h("td", { class: "num" }, fmtBytes(r.bytes)),
+      h("td", null, r.builtin ? "—" : r.last_seen ? fmtAgo(r.last_seen) : "从未"),
+      h("td", { class: "actions" }, actions));
+  }));
+}
+
+function showJoin(info, title) {
+  $("#join-title").textContent = title;
+  $("#join-cmd").textContent = info.command;
+  $("#join-expires").textContent = `命令只能使用一次，${fmtTime(info.expires)} 前有效。重新安装或换服务器时点"重新加入"生成新命令。`;
+  $("#join-box").hidden = false;
+  $("#join-box").scrollIntoView({ block: "nearest" });
+}
+
+$("#join-copy").addEventListener("click", async () => {
+  try {
+    await navigator.clipboard.writeText($("#join-cmd").textContent);
+    toast("已复制加入命令");
+  } catch {
+    toast("复制失败，请手动选择命令复制", true);
+  }
+});
+
+$("#create-relay").addEventListener("submit", (e) => {
+  e.preventDefault();
+  const f = e.target;
+  act(async () => {
+    const info = await api("POST", "/relays", { code: f.code.value, name: f.name.value, url: f.url.value });
+    f.reset();
+    showJoin(info, `节点 ${info.relay.name} 已添加，在节点服务器上运行加入命令`);
+  });
+});
+
+async function relayJoin(r) {
+  if (r.joined) {
+    const ok = await ask({
+      title: `为 ${r.name} 生成新的加入命令？`,
+      text: "用于重装节点或换到另一台服务器。新命令使用后，原来的凭据作废。",
+      ok: "生成命令",
+    });
+    if (!ok) return;
+  }
+  act(async () => {
+    const info = await api("POST", `/relays/${r.id}/join`);
+    showJoin(info, `${r.name} 的加入命令`);
+  });
+}
+
+async function editRelay(r, field) {
+  const label = field === "name" ? "节点名称" : "节点地址";
+  const v = await ask({
+    title: field === "name" ? `重命名 ${r.name}` : `修改 ${r.name} 的地址`,
+    text: field === "url" ? "节点会在下次心跳（30 秒内）时改用新地址申请证书；客户端会按新地址重连。" : null,
+    ok: "保存", input: { label, value: r[field] },
+  });
+  if (v == null) return;
+  act(() => api("PATCH", `/relays/${r.id}`, { [field]: v }), "已保存");
+}
+
+async function setRelayEnabled(r, enabled) {
+  if (!enabled) {
+    const ok = await ask({
+      title: `停用 ${r.name}？`,
+      text: "停用后不再分配给客户端，以它为常驻中继的设备会在几秒内改用其他节点。节点程序继续运行，可以随时重新启用。",
+      ok: "停用", danger: true,
+    });
+    if (!ok) return;
+  }
+  act(() => api("PATCH", `/relays/${r.id}`, { enabled }), enabled ? `已启用 ${r.name}` : `已停用 ${r.name}`);
+}
+
+async function deleteRelay(r) {
+  const ok = await ask({
+    title: `删除节点 ${r.name}？`,
+    text: "节点凭据立即作废，客户端不再使用它。要再次使用需要重新添加并安装。可以在节点服务器上运行 systemctl disable --now meshrelay 停止程序。",
+    ok: "删除节点", danger: true,
+  });
+  if (ok) act(() => api("DELETE", `/relays/${r.id}`), `已删除 ${r.name}`);
 }
 
 // ---------- 账号 ----------

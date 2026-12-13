@@ -384,7 +384,7 @@ func (s *Server) userDeleteDevice(w http.ResponseWriter, r *http.Request, user s
 	s.eventLocked("device", d.User, fmt.Sprintf("在用户面板移除了设备 %s", d.Name))
 	s.saveLocked()
 	s.mu.Unlock()
-	s.relay.Kick(d.NodeKey)
+	s.kick(d.NodeKey)
 	w.WriteHeader(http.StatusNoContent)
 }
 

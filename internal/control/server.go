@@ -3,8 +3,10 @@
 package control
 
 import (
+	"crypto/ed25519"
 	"crypto/rand"
 	"crypto/sha256"
+	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
@@ -41,7 +43,9 @@ type Options struct {
 	PublicURL string
 	// ReleaseDir 保存管理后台上传的安装包；为空时用数据文件所在目录下的 releases/。
 	ReleaseDir string
-	Logf       func(format string, args ...any)
+	// RelayBinDir 存放供中继节点下载的 meshrelay-linux-{amd64,arm64}，默认 /usr/local/share/meshnet。
+	RelayBinDir string
+	Logf        func(format string, args ...any)
 }
 
 type userRec struct {
@@ -68,15 +72,18 @@ type deviceRec struct {
 }
 
 type persisted struct {
-	Users    []*userRec    `json:"users"`
-	Devices  []*deviceRec  `json:"devices"`
-	Settings *settings     `json:"settings,omitempty"`
-	Releases []*releaseRec `json:"releases,omitempty"`
+	Users      []*userRec      `json:"users"`
+	Devices    []*deviceRec    `json:"devices"`
+	Settings   *settings       `json:"settings,omitempty"`
+	Releases   []*releaseRec   `json:"releases,omitempty"`
+	RelayNodes []*relayNodeRec `json:"relay_nodes,omitempty"`
 }
 
 // settings 是可在管理后台修改的服务端设置。
 type settings struct {
 	AllowSignup *bool `json:"allow_signup,omitempty"`
+	// TicketKey 是签发中继票据的 Ed25519 私钥种子（base64），首次启动时生成。
+	TicketKey string `json:"ticket_key,omitempty"`
 }
 
 // Event 是一条操作记录，在管理后台的概览中显示（只保存在内存中）。
@@ -111,6 +118,15 @@ type Server struct {
 	user        userState
 	reports     map[key.Public]*deviceReport // 客户端上报的连接状态
 	releases    map[string]*releaseRec       // 版本号 -> 发布记录
+
+	// 多中继（见 relaynodes.go）
+	relayNodes map[int]*relayNodeRec
+	relayState map[int]*relayNodeState
+	relaySig   string // 当前下发的中继列表摘要，变化时通知所有设备
+	ticketKey  ed25519.PrivateKey
+	revoked    map[key.Public]time.Time
+	stop       chan struct{}
+	stopOnce   sync.Once
 }
 
 func New(opts Options) (*Server, error) {
@@ -136,11 +152,18 @@ func New(opts Options) (*Server, error) {
 		versions: map[string]int64{},
 		notify:   map[string]chan struct{}{},
 		releases: map[string]*releaseRec{},
+
+		relayNodes: map[int]*relayNodeRec{},
+		relayState: map[int]*relayNodeState{},
+		stop:       make(chan struct{}),
 	}
 	s.allowSignup = opts.AllowSignup
 	if err := s.load(); err != nil {
 		return nil, err
 	}
+	s.mu.Lock()
+	s.initTicketKeyLocked()
+	s.mu.Unlock()
 	for _, name := range opts.Admins {
 		name = strings.ToLower(strings.TrimSpace(name))
 		if u := s.users[name]; u != nil && !u.Admin {
@@ -164,7 +187,9 @@ func New(opts Options) (*Server, error) {
 	s.registerUser()
 	s.registerReleases()
 	s.registerHome()
+	s.registerRelayNodes()
 	s.mux.Handle("GET /relay", s.relay)
+	go s.relayWatch()
 	return s, nil
 }
 
@@ -363,6 +388,7 @@ func (s *Server) netMapLocked(self *deviceRec) *protocol.NetMap {
 		Version: s.versionLocked(self.User),
 		Prefix:  s.opts.Prefix,
 		Self:    s.nodeLocked(self),
+		Relays:  s.relayRegionsLocked(),
 	}
 	for _, d := range s.devices {
 		if d.User == self.User && d != self {
@@ -388,6 +414,9 @@ func (s *Server) nodeLocked(d *deviceRec) protocol.Node {
 	if s.online[d.NodeKey] {
 		if rep := s.reports[d.NodeKey]; rep != nil {
 			n.Endpoints = rep.Endpoints
+			if rn := s.relayNodes[rep.HomeRelay]; rn != nil && s.relayAliveLocked(rn) {
+				n.HomeRelay = rep.HomeRelay
+			}
 		}
 	}
 	return n
@@ -407,7 +436,7 @@ func (s *Server) handleDeleteDevice(w http.ResponseWriter, r *http.Request) {
 	s.eventLocked("device", d.User, fmt.Sprintf("设备 %s 退出登录", d.Name))
 	s.saveLocked()
 	s.mu.Unlock()
-	s.relay.Kick(d.NodeKey)
+	s.kick(d.NodeKey)
 	w.WriteHeader(http.StatusNoContent)
 }
 
@@ -423,14 +452,14 @@ func (s *Server) removeDeviceLocked(d *deviceRec) {
 
 // ---------- 中继回调 ----------
 
-func (s *Server) authRelay(token string) (key.Public, string, bool) {
+func (s *Server) authRelay(token string) (relay.Identity, bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	d := s.byToken[hashToken(token)]
 	if d == nil || s.userDisabledLocked(d.User) {
-		return key.Public{}, "", false
+		return relay.Identity{}, false
 	}
-	return d.NodeKey, d.User, true
+	return relay.Identity{Key: d.NodeKey, User: d.User}, true
 }
 
 func (s *Server) setOnline(k key.Public, on bool, session string) {
@@ -662,6 +691,16 @@ func (s *Server) apply(p *persisted) {
 	if p.Settings != nil && p.Settings.AllowSignup != nil {
 		s.allowSignup = *p.Settings.AllowSignup
 	}
+	if p.Settings != nil && p.Settings.TicketKey != "" {
+		if seed, err := base64.StdEncoding.DecodeString(p.Settings.TicketKey); err == nil && len(seed) == ed25519.SeedSize {
+			s.ticketKey = ed25519.NewKeyFromSeed(seed)
+		} else {
+			s.logf("中继票据密钥格式错误，将重新生成（独立中继节点会在下次心跳时更新）")
+		}
+	}
+	for _, n := range p.RelayNodes {
+		s.relayNodes[n.ID] = n
+	}
 	for _, r := range p.Releases {
 		if r.Files == nil {
 			r.Files = []*releaseFile{}
@@ -689,6 +728,12 @@ func (s *Server) saveErrLocked() error {
 	}
 	allow := s.allowSignup
 	p := &persisted{Settings: &settings{AllowSignup: &allow}}
+	if s.ticketKey != nil {
+		p.Settings.TicketKey = base64.StdEncoding.EncodeToString(s.ticketKey.Seed())
+	}
+	for _, n := range s.relayNodes {
+		p.RelayNodes = append(p.RelayNodes, n)
+	}
 	for _, u := range s.users {
 		p.Users = append(p.Users, u)
 	}
@@ -701,6 +746,7 @@ func (s *Server) saveErrLocked() error {
 
 // Close 关闭数据库。
 func (s *Server) Close() error {
+	s.stopOnce.Do(func() { close(s.stop) })
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.db == nil {
@@ -714,13 +760,15 @@ func (s *Server) Close() error {
 // ---------- 客户端状态上报 ----------
 
 type deviceReport struct {
-	Endpoints []netip.AddrPort
-	NAT       string
-	IPv6      bool
-	PortMap   string
-	Version   string
-	Peers     []protocol.PeerStatus
-	Time      time.Time
+	Endpoints    []netip.AddrPort
+	NAT          string
+	IPv6         bool
+	PortMap      string
+	Version      string
+	Peers        []protocol.PeerStatus
+	HomeRelay    int
+	RelayLatency map[int]float64
+	Time         time.Time
 }
 
 func (s *Server) handleReport(w http.ResponseWriter, r *http.Request) {
@@ -743,11 +791,15 @@ func (s *Server) handleReport(w http.ResponseWriter, r *http.Request) {
 		s.reports = map[key.Public]*deviceReport{}
 	}
 	old := s.reports[d.NodeKey]
-	s.reports[d.NodeKey] = &deviceReport{Endpoints: req.Endpoints, NAT: req.NAT, IPv6: req.IPv6, PortMap: req.PortMap, Version: req.Version, Peers: req.Peers, Time: time.Now()}
+	s.reports[d.NodeKey] = &deviceReport{Endpoints: req.Endpoints, NAT: req.NAT, IPv6: req.IPv6, PortMap: req.PortMap, Version: req.Version, Peers: req.Peers,
+		HomeRelay: req.HomeRelay, RelayLatency: req.RelayLatency, Time: time.Now()}
+	if len(req.RelayLatency) > 32 {
+		s.reports[d.NodeKey].RelayLatency = nil
+	}
 	d.LastSeen = time.Now()
 	s.setAdvertisedLocked(d, req.Routes)
 	// 候选地址变化才需要通知其他设备（连接方式变化只用于后台展示）
-	if old == nil || !sameAddrs(old.Endpoints, req.Endpoints) {
+	if old == nil || !sameAddrs(old.Endpoints, req.Endpoints) || old.HomeRelay != req.HomeRelay {
 		s.bumpLocked(d.User)
 	}
 	w.WriteHeader(http.StatusNoContent)
@@ -766,4 +818,8 @@ func sameAddrs(a, b []netip.AddrPort) bool {
 }
 
 // RelayStats 返回各设备经中继转发的字节数。
-func (s *Server) RelayStats() map[key.Public]relay.Stat { return s.relay.Stats() }
+func (s *Server) RelayStats() map[key.Public]relay.Stat {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.relayStatsLocked()
+}

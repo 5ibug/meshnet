@@ -24,9 +24,9 @@ func TestRelayACL(t *testing.T) {
 		k    key.Public
 		user string
 	}{"ta": {a, "alice"}, "tb": {b, "alice"}, "tc": {c, "carol"}}
-	srv := &Server{Auth: func(tok string) (key.Public, string, bool) {
+	srv := &Server{Auth: func(tok string) (Identity, bool) {
 		v, ok := tokens[tok]
-		return v.k, v.user, ok
+		return Identity{Key: v.k, User: v.user}, ok
 	}}
 	ts := httptest.NewServer(srv)
 	defer ts.Close()

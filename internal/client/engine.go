@@ -72,6 +72,8 @@ type Options struct {
 	DisableDirect bool
 	// OnConn 在 P2P 连接层创建后调用（测试用）。
 	OnConn func(*magicsock.Conn)
+	// RelayProbe 测量到中继区域的延迟（测试用；为空时请求 /relay/probe）。
+	RelayProbe func(ctx context.Context, url string) (time.Duration, error)
 	// SubnetDial 是子网路由转发时连接局域网设备的方法，为空时直接连接（测试用）。
 	SubnetDial func(ctx context.Context, network, addr string) (net.Conn, error)
 
@@ -250,14 +252,30 @@ func Run(ctx context.Context, o Options) error {
 	defer cancel(nil)
 
 	// 本进程的会话 ID：对端看到它变化，就知道本机重启过，会丢弃旧会话立即重新握手。
-	rc := relay.NewClient(st.Server, st.Token, randomSession(), o.logf)
+	reportNow := make(chan struct{}, 1)
+	triggerReport := func() {
+		select {
+		case reportNow <- struct{}{}:
+		default:
+		}
+	}
+	rc := relay.NewManager(relay.ManagerOptions{
+		ServerURL: st.Server,
+		Token:     st.Token,
+		Session:   randomSession(),
+		Ticket: func(ctx context.Context) (*protocol.RelayTicketResponse, error) {
+			return RelayTicket(ctx, st.Server, st.Token)
+		},
+		OnChange: triggerReport,
+		Logf:     o.logf,
+		Probe:    o.RelayProbe,
+	})
 	go func() {
 		if err := rc.Run(ctx); errors.Is(err, relay.ErrUnauthorized) {
 			cancel(ErrUnauthorized)
 		}
 	}()
 
-	reportNow := make(chan struct{}, 1)
 	ms, err := magicsock.New(magicsock.Options{
 		PrivateKey:      st.PrivateKey,
 		Relay:           rc,
@@ -266,13 +284,8 @@ func Run(ctx context.Context, o Options) error {
 		DisableSTUN:     o.DisableSTUN,
 		DisableDirect:   o.DisableDirect,
 		ExcludePrefixes: []netip.Prefix{nm.Prefix},
-		OnChange: func() {
-			select {
-			case reportNow <- struct{}{}:
-			default:
-			}
-		},
-		Logf: o.logf,
+		OnChange:        triggerReport,
+		Logf:            o.logf,
 	})
 	if err != nil {
 		return err
@@ -359,7 +372,7 @@ type engine struct {
 	opts   *Options
 	wg     *device.Device
 	ms     *magicsock.Conn
-	rc     *relay.Client
+	rc     *relay.Manager
 	dns    *magicDNS
 	status statusSource
 	peers  map[key.Public]peerConf
@@ -409,7 +422,8 @@ func (e *engine) reportLoop(ctx context.Context, st *State, trigger <-chan struc
 	var last []byte
 	var lastAt time.Time
 	report := func() {
-		req := protocol.ReportRequest{Endpoints: e.ms.Endpoints(), NAT: e.ms.NAT(), IPv6: e.ms.IPv6(), Routes: e.advertised(), Peers: e.ms.PeerStatus(), PortMap: e.ms.PortMap(), Version: e.status.version}
+		req := protocol.ReportRequest{Endpoints: e.ms.Endpoints(), NAT: e.ms.NAT(), IPv6: e.ms.IPv6(), Routes: e.advertised(), Peers: e.ms.PeerStatus(), PortMap: e.ms.PortMap(), Version: e.status.version,
+			HomeRelay: e.rc.Home(), RelayLatency: e.rc.Latencies()}
 		if req.Endpoints == nil {
 			req.Endpoints = []netip.AddrPort{}
 		}
@@ -455,7 +469,7 @@ func (e *engine) reportLoop(ctx context.Context, st *State, trigger <-chan struc
 }
 
 // netmonLoop 检测网络变化（网卡地址变化、休眠唤醒），变化后立即重建连接，不必等各种超时。
-func (e *engine) netmonLoop(ctx context.Context, rc *relay.Client) {
+func (e *engine) netmonLoop(ctx context.Context, rc *relay.Manager) {
 	fp := e.ms.LocalFingerprint()
 	last := time.Now()
 	t := time.NewTicker(netmonInterval)
@@ -556,6 +570,7 @@ func (e *engine) apply(nm *protocol.NetMap) error {
 	}
 	e.peers = want
 	e.lastNM = nm
+	e.rc.SetNetMap(nm.Relays, nm.Peers)
 	e.routeNotes = notes
 	e.sub.setPrefixes(nm.Self.Routes, nm.Self.IP)
 	e.syncOSRoutes(accepted)

@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net"
 	"net/http"
@@ -20,6 +21,7 @@ import (
 
 	"github.com/5ibug/meshnet/internal/key"
 	"github.com/5ibug/meshnet/internal/protocol"
+	"github.com/5ibug/meshnet/internal/relay"
 	"github.com/5ibug/meshnet/internal/update"
 )
 
@@ -55,15 +57,17 @@ type Status struct {
 	Self           protocol.Node `json:"self"`
 	Prefix         netip.Prefix  `json:"prefix"`
 	RelayConnected bool          `json:"relay_connected"`
-	NAT            string        `json:"nat,omitempty"`
-	IPv6           bool          `json:"ipv6,omitempty"` // 本机 IPv6 能连通公网
-	PortMap        string        `json:"portmap,omitempty"`
-	DNSName        string        `json:"dns_name,omitempty"`  // 本机的 MagicDNS 域名
-	MagicDNS       string        `json:"magic_dns,omitempty"` // MagicDNS 服务器地址
-	Endpoints      []string      `json:"endpoints"`
-	ListenPort     int           `json:"listen_port,omitempty"`
-	Started        time.Time     `json:"started"`
-	Peers          []PeerInfo    `json:"peers"`
+	// Relays 是各中继区域的延迟与连接状态（服务端只有一个中继时为空）。
+	Relays     []relay.RegionStatus `json:"relays,omitempty"`
+	NAT        string               `json:"nat,omitempty"`
+	IPv6       bool                 `json:"ipv6,omitempty"` // 本机 IPv6 能连通公网
+	PortMap    string               `json:"portmap,omitempty"`
+	DNSName    string               `json:"dns_name,omitempty"`  // 本机的 MagicDNS 域名
+	MagicDNS   string               `json:"magic_dns,omitempty"` // MagicDNS 服务器地址
+	Endpoints  []string             `json:"endpoints"`
+	ListenPort int                  `json:"listen_port,omitempty"`
+	Started    time.Time            `json:"started"`
+	Peers      []PeerInfo           `json:"peers"`
 	// Update 是服务端发布的、比本机更新的版本（没有时为空）。
 	Update *update.Info `json:"update,omitempty"`
 	// 子网路由：本机申请转发的网段（已批准的在 Self.Routes 中）、是否使用其他设备转发的网段
@@ -140,6 +144,7 @@ func (e *engine) Status() *Status {
 	notes := e.routeNotes
 	e.applyMu.Unlock()
 	out.RelayConnected = e.rc.Connected()
+	out.Relays = e.rc.Status()
 	out.NAT = e.ms.NAT()
 	out.IPv6 = e.ms.IPv6()
 	out.PortMap = e.ms.PortMap()
@@ -354,4 +359,32 @@ func (e *engine) netMap() *protocol.NetMap {
 	e.status.mu.Lock()
 	defer e.status.mu.Unlock()
 	return e.status.nm
+}
+
+// RelaySummary 返回中继连接情况的简短描述，如"已连接，常驻 香港 35ms（主服务器 120ms）"。
+func (s *Status) RelaySummary() string {
+	if !s.RelayConnected {
+		return "未连接（正在重连）"
+	}
+	if len(s.Relays) == 0 {
+		return "已连接"
+	}
+	var home string
+	var others []string
+	for _, r := range s.Relays {
+		lat := "测速中"
+		if r.LatencyMs > 0 {
+			lat = fmt.Sprintf("%.0fms", r.LatencyMs)
+		}
+		if r.Home {
+			home = r.Name + " " + lat
+		} else {
+			others = append(others, r.Name+" "+lat)
+		}
+	}
+	out := "已连接，常驻 " + home
+	if len(others) > 0 {
+		out += "（" + strings.Join(others, "，") + "）"
+	}
+	return out
 }

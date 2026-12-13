@@ -5,7 +5,7 @@
 #   ./build.sh macos           只编译 macOS 部分（需要 macOS + Xcode 命令行工具）
 #
 # 产物：
-#   dist/meshnet-server.tar.gz               Linux 服务端（amd64/arm64）+ 安装脚本
+#   dist/meshnet-server.tar.gz               Linux 服务端（amd64/arm64）+ 中继节点程序 + 安装脚本
 #   dist/MeshNet-macos.zip                   macOS 桌面客户端 MeshNet.app（托盘 + 窗口，内含命令行 meshnet）
 #   dist/macos/meshnet, meshprobe            macOS 命令行（Intel + Apple 芯片通用）
 #   dist/meshnet-windows-{amd64,arm64}.zip   Windows：meshnet-gui.exe 桌面程序 + meshnet.exe + wintun.dll + MeshNet.bat
@@ -58,6 +58,8 @@ if want server; then
   rm -rf dist/server && mkdir -p dist/server
   for arch in amd64 arm64; do
     GOOS=linux GOARCH=$arch CGO_ENABLED=0 go build "${GOFLAGS_BUILD[@]}" -o dist/server/meshcontrol-linux-$arch ./cmd/meshcontrol
+    # 独立中继节点程序：随服务端安装到 /usr/local/share/meshnet，节点从控制服务器下载
+    GOOS=linux GOARCH=$arch CGO_ENABLED=0 go build "${GOFLAGS_BUILD[@]}" -o dist/server/meshrelay-linux-$arch ./cmd/meshrelay
   done
   cp deploy/install-server.sh dist/server/
   mktar -C dist -czf dist/meshnet-server.tar.gz server

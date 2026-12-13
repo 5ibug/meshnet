@@ -39,6 +39,7 @@ func main() {
 	cert := flag.String("tls-cert", "", "自备 TLS 证书文件（与 -domain 二选一）")
 	keyFile := flag.String("tls-key", "", "自备 TLS 私钥文件")
 	releaseDir := flag.String("release-dir", "", "管理后台上传的安装包保存目录（默认为数据文件所在目录下的 releases/）")
+	relayBinDir := flag.String("relay-bin-dir", "/usr/local/share/meshnet", "供独立中继节点下载的 meshrelay-linux-{amd64,arm64} 所在目录")
 	flag.Parse()
 
 	p, err := netip.ParsePrefix(*prefix)
@@ -51,7 +52,7 @@ func main() {
 			adminList = append(adminList, a)
 		}
 	}
-	srv, err := control.New(control.Options{DataPath: *data, Prefix: p, AllowSignup: *signup, Admins: adminList, PublicURL: *publicURL, ReleaseDir: *releaseDir})
+	srv, err := control.New(control.Options{DataPath: *data, Prefix: p, AllowSignup: *signup, Admins: adminList, PublicURL: *publicURL, ReleaseDir: *releaseDir, RelayBinDir: *relayBinDir})
 	if err != nil {
 		log.Fatal(err)
 	}

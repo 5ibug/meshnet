@@ -270,11 +270,12 @@ type adminDevice struct {
 	DNSName        string         `json:"dns_name,omitempty"`
 	RelaySent      uint64         `json:"relay_sent"`
 	RelayReceived  uint64         `json:"relay_received"`
+	HomeRelay      string         `json:"home_relay,omitempty"` // 常驻中继（有多个中继节点时）
 	Peers          []adminPeer    `json:"peers"`
 }
 
 func (s *Server) adminDevicesLocked() []adminDevice {
-	stats := s.relay.Stats()
+	stats := s.relayStatsLocked()
 	byKey := map[key.Public]*deviceRec{}
 	for _, d := range s.devices {
 		byKey[d.NodeKey] = d
@@ -294,6 +295,9 @@ func (s *Server) adminDevicesLocked() []adminDevice {
 				ad.Endpoints = append(ad.Endpoints, ep.String())
 			}
 			ad.NAT, ad.IPv6, ad.PortMap, ad.Version = rep.NAT, rep.IPv6, rep.PortMap, rep.Version
+			if len(s.relayNodes) > 0 {
+				ad.HomeRelay = s.relayNameLocked(rep.HomeRelay)
+			}
 			for _, ps := range rep.Peers {
 				pd := byKey[ps.NodeKey]
 				if pd == nil {
@@ -422,7 +426,7 @@ func (s *Server) adminDeleteDevice(w http.ResponseWriter, r *http.Request, admin
 	s.eventLocked("admin", d.User, fmt.Sprintf("管理员 %s 移除了设备 %s", admin, d.Name))
 	s.saveLocked()
 	s.mu.Unlock()
-	s.relay.Kick(d.NodeKey)
+	s.kick(d.NodeKey)
 	w.WriteHeader(http.StatusNoContent)
 }
 
@@ -573,7 +577,7 @@ func (s *Server) adminUpdateUser(w http.ResponseWriter, r *http.Request, admin s
 	s.saveLocked()
 	s.mu.Unlock()
 	for _, k := range kick {
-		s.relay.Kick(k)
+		s.kick(k)
 	}
 	w.WriteHeader(http.StatusNoContent)
 }
@@ -603,7 +607,7 @@ func (s *Server) adminDeleteUser(w http.ResponseWriter, r *http.Request, admin s
 	s.saveLocked()
 	s.mu.Unlock()
 	for _, k := range kick {
-		s.relay.Kick(k)
+		s.kick(k)
 	}
 	w.WriteHeader(http.StatusNoContent)
 }

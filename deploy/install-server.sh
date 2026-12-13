@@ -70,6 +70,13 @@ fi
 echo "==> 安装程序"
 systemctl stop meshcontrol 2>/dev/null || true
 install -m 0755 "$BIN" /usr/local/bin/meshcontrol
+# 中继节点程序：独立中继节点安装时从本服务器下载（管理后台"中继节点"页）
+install -d -m 0755 /usr/local/share/meshnet
+for a in amd64 arm64; do
+  if [[ -f "$HERE/meshrelay-linux-$a" ]]; then
+    install -m 0644 "$HERE/meshrelay-linux-$a" /usr/local/share/meshnet/
+  fi
+done
 id meshcontrol >/dev/null 2>&1 || useradd --system --home-dir /var/lib/meshcontrol --shell /usr/sbin/nologin meshcontrol
 install -d -o meshcontrol -g meshcontrol -m 0700 /var/lib/meshcontrol
 

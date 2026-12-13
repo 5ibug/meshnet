@@ -225,6 +225,15 @@ td.actions .btn-text + .btn-text { margin-left: 10px; }
 
 /* ---------- 用户面板 ---------- */
 .toolbar-sub { color: var(--muted); font-size: 13px; }
+
+/* 中继节点 */
+.create-user .relay-url-field { flex: 2 1 280px; }
+.relay-warn { margin: 0 0 16px; border-left: 3px solid var(--relay); color: var(--ink-2); }
+.join-box { margin-bottom: 16px; border-left: 3px solid var(--ink); }
+.join-box h3 { margin: 0 0 4px; font-size: 15px; }
+.join-box p { margin: 0 0 10px; color: var(--ink-2); font-size: 13px; }
+.join-cmd { display: flex; gap: 8px; align-items: stretch; margin-bottom: 6px; }
+.join-cmd code { flex: 1; display: block; padding: 8px 10px; overflow-x: auto; white-space: nowrap; font-size: 12.5px; }
 #devices-table { margin-bottom: 20px; }
 .add-device h2 { margin-bottom: 14px; }
 .steps { margin: 0; padding: 0; list-style: none; counter-reset: step; display: grid; gap: 16px; }
