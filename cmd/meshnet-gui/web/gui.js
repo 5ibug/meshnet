@@ -59,7 +59,7 @@ async function act(fn, okMsg) {
 
 const copy = (text) => act(() => api("POST", "/copy", { text }), "已复制 " + text);
 
-const OS = { darwin: "macOS", windows: "Windows", linux: "Linux" };
+const OS = { darwin: "macOS", windows: "Windows", linux: "Linux", ios: "iOS", android: "Android" };
 const NAT = { none: "无（公网 IP）", easy: "锥型", hard: "对称型" };
 
 function fmtBytes(n) {
@@ -257,7 +257,7 @@ $("#clear-filters").addEventListener("click", () => {
 function peerRow(p) {
   let via;
   if (p.path === "direct") {
-    via = h("span", { class: "via direct", title: p.addr || "" }, "直连");
+    via = h("span", { class: "via direct", title: (p.addr || "") + (p.lan ? "（同一局域网）" : "") }, p.lan ? "局域网直连" : "直连");
   } else if (p.path === "relay") {
     via = h("span", { class: "via relay", title: p.addr ? `直连 ${p.addr} 丢包过多，暂走中继` : "经服务器中继" }, "中继");
   } else {

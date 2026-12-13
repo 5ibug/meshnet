@@ -85,7 +85,7 @@ function cmpVer(a, b) {
   return x.pre < y.pre ? -1 : 1;
 }
 
-const OS_NAMES = { darwin: "macOS", windows: "Windows", linux: "Linux" };
+const OS_NAMES = { darwin: "macOS", windows: "Windows", linux: "Linux", ios: "iOS", android: "Android" };
 const osName = (os) => OS_NAMES[os] || os || "未知系统";
 
 let toastTimer;
@@ -285,9 +285,9 @@ function connectionInfo(d) {
   const links = d.peers.map((p) =>
     h("span", {
       class: "via " + (p.direct ? "direct" : "relay"),
-      title: p.direct ? p.addr || "点对点直连" : (p.addr ? `直连 ${p.addr} 丢包过多，暂走中继` : "未能打通直连，经服务器中继"),
+      title: p.direct ? (p.addr || "点对点直连") + (p.lan ? "（同一局域网）" : "") : (p.addr ? `直连 ${p.addr} 丢包过多，暂走中继` : "未能打通直连，经服务器中继"),
     },
-      `${p.direct ? "直连" : "中继"} ${p.name}`,
+      `${pathName(p.direct, p.lan)} ${p.name}`,
       p.direct && p.latency_ms ? `  ${Math.round(p.latency_ms)} ms` : "",
       p.loss_pct >= 1 ? `  丢包 ${Math.round(p.loss_pct)}%` : "",
       p.copies > 1 ? `  ×${p.copies} 发包` : ""));
@@ -316,8 +316,9 @@ function linkPairs(devs) {
       const [a, b] = d.id < o.id ? [d, o] : [o, d];
       const k = a.id + "|" + b.id;
       let l = pairs.get(k);
-      if (!l) pairs.set(k, l = { a, b, direct: false, latency: 0, loss: 0, addr: "" });
+      if (!l) pairs.set(k, l = { a, b, direct: false, lan: false, latency: 0, loss: 0, addr: "" });
       if (p.direct) l.direct = true;
+      if (p.direct && p.lan) l.lan = true;
       if (p.latency_ms && (!l.latency || p.latency_ms < l.latency)) l.latency = p.latency_ms;
       l.loss = Math.max(l.loss, p.loss_pct || 0);
       if (p.addr && !l.addr) l.addr = p.addr;
@@ -326,9 +327,14 @@ function linkPairs(devs) {
   return [...pairs.values()].sort((x, y) => (x.direct - y.direct) || x.a.name.localeCompare(y.a.name));
 }
 
-// linkText 是一对设备连接状态的简短说明，例如「直连，12 ms」「经中继，丢包 8%」。
+// pathName 是连接方式的名称：局域网直连、直连、中继。
+function pathName(direct, lan) {
+  return direct ? (lan ? "局域网直连" : "直连") : "中继";
+}
+
+// linkText 是一对设备连接状态的简短说明，例如「局域网直连，3 ms」「中继，丢包 8%」。
 function linkText(l) {
-  return [l.direct ? "直连" : "经中继",
+  return [pathName(l.direct, l.lan),
     l.latency ? Math.round(l.latency) + " ms" : "",
     l.loss >= 1 ? `丢包 ${Math.round(l.loss)}%` : ""].filter(Boolean).join("，");
 }

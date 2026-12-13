@@ -223,23 +223,31 @@ async function refresh() {
 
 // ---------- 设备 ----------
 
-// latestVersion 是官网已发布的最新版本，用来提示哪些设备的客户端可以更新。
-let latestVersion = null;
+// releases 是官网已发布的版本（新的在前），用来提示哪些设备的客户端可以更新。
+// 只和带有该设备系统安装包的版本比较：iOS 等走应用商店的客户端版本号自成一套，不能和桌面版比。
+let releases = null;
 
 async function loadLatest() {
-  if (latestVersion !== null) return;
-  latestVersion = "";
+  if (releases !== null) return;
+  releases = [];
   try {
     const r = await fetch("/api/releases").then((res) => res.json());
-    latestVersion = (r.releases && r.releases[0] && r.releases[0].version) || "";
+    releases = r.releases || [];
   } catch { /* 不提示更新 */ }
+}
+
+// latestFor 返回带有 os 系统安装包（平台为 os 或 os-架构）的最新版本，没有时返回空。
+function latestFor(os) {
+  const rel = releases.find((r) => (r.files || []).some((f) => f.platform === os || f.platform.startsWith(os + "-")));
+  return rel ? rel.version : "";
 }
 
 function versionCell(d) {
   if (!d.version) return h("td", null, h("span", { class: "cell-sub" }, "未知"));
-  const old = latestVersion && cmpVer(d.version, latestVersion) < 0;
+  const latest = latestFor(d.os);
+  const old = latest && cmpVer(d.version, latest) < 0;
   return h("td", { class: "ver" }, d.version,
-    old ? h("span", { class: "cell-sub" }, `可更新到 ${latestVersion}`) : null);
+    old ? h("span", { class: "cell-sub" }, `可更新到 ${latest}`) : null);
 }
 
 $("#copy-command").addEventListener("click", () => copyValue($("#up-cmd").textContent, "命令"));

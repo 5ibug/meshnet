@@ -478,7 +478,11 @@ func (m *model) table() string {
 func connText(p client.PeerInfo) (string, lipgloss.Style) {
 	switch p.Path {
 	case "direct":
-		s := fmt.Sprintf("直连 %.1f ms", p.LatencyMs)
+		name := "直连"
+		if p.LAN {
+			name = "局域网直连"
+		}
+		s := fmt.Sprintf("%s %.1f ms", name, p.LatencyMs)
 		if p.LossPct >= 1 {
 			s += fmt.Sprintf(" 丢包 %.0f%%", p.LossPct)
 		}
@@ -552,6 +556,10 @@ func osName(s string) string {
 		return "Windows"
 	case "linux":
 		return "Linux"
+	case "ios":
+		return "iOS"
+	case "android":
+		return "Android"
 	}
 	return s
 }

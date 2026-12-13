@@ -258,13 +258,17 @@ func checkPeers(st *Status) Check {
 		switch {
 		case p.Path == "direct":
 			direct++
-			line += "直连"
+			if p.LAN {
+				line += "局域网直连"
+			} else {
+				line += "直连"
+			}
 			if p.LatencyMs > 0 {
 				line += fmt.Sprintf("，%d ms", int(p.LatencyMs+0.5))
 			}
 		default:
 			relayed = append(relayed, p.Name)
-			line += "经中继"
+			line += "中继"
 		}
 		if p.LossPct >= 1 {
 			line += fmt.Sprintf("，丢包 %d%%", int(p.LossPct+0.5))

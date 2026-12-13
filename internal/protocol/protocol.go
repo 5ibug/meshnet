@@ -172,6 +172,8 @@ type PeerStatus struct {
 	LossPct float64 `json:"loss_pct,omitempty"`
 	// Copies 是直连上每个数据包发送的份数（有丢包时多倍发包），1 份时省略。
 	Copies int `json:"copies,omitempty"`
+	// LAN 表示直连地址在本机所在的局域网内（私有地址，或与本机网卡同网段）。
+	LAN bool `json:"lan,omitempty"`
 }
 
 type ErrorResponse struct {

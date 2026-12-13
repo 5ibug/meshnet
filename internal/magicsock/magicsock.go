@@ -115,6 +115,7 @@ type Conn struct {
 	peers       map[key.Public]*peer
 	byAddr      map[netip.AddrPort]key.Public // 已通过 disco 验证的地址 → 对端
 	localEPs    []netip.AddrPort
+	lanPrefixes []netip.Prefix   // 本机各网卡所在网段：对端地址落在其中即为同一局域网
 	stunEPs     []netip.AddrPort // STUN 看到的公网地址（IPv4 与 IPv6）
 	nat         string
 	ipv6        bool                         // 经 IPv6 询问 STUN 成功：本机 IPv6 能连通公网
@@ -407,6 +408,7 @@ func (c *Conn) PeerStatus() []protocol.PeerStatus {
 		ps := protocol.PeerStatus{NodeKey: p.key}
 		if p.directLocked(now) {
 			ps.Direct, ps.Addr = !p.degraded, p.best
+			ps.LAN = c.isLANLocked(p.best.Addr())
 			ps.LatencyMs = float64(p.bestLatency.Microseconds()) / 1000
 			if lost, n := p.lossLocked(); n > 0 {
 				ps.LossPct = float64(lost) * 100 / float64(n)
@@ -663,8 +665,8 @@ func (c *Conn) handleDisco(b []byte, src netip.AddrPort, viaRelay bool, relaySrc
 		c.byAddr[pp.addr] = sender
 		c.byAddr[src] = sender
 		was, wasDirect := p.best, p.directLocked(now)
-		// 换路径需要明显更快（快 20% 且至少 1ms），避免在延迟相近的地址间来回切换
-		if !wasDirect || pp.addr == p.best || (lat < p.bestLatency*4/5 && p.bestLatency-lat > time.Millisecond) {
+		if !wasDirect || pp.addr == p.best ||
+			betterPath(c.isLANLocked(pp.addr.Addr()), lat, c.isLANLocked(p.best.Addr()), p.bestLatency) {
 			p.best, p.bestLatency = pp.addr, lat
 		}
 		qualMsg := ""
@@ -830,7 +832,7 @@ func (c *Conn) UpdateEndpoints(ctx context.Context) bool {
 	if c.opts.ListenAddr == "" {
 		resolver = c.applyBypass()
 	}
-	local := c.localAddrs()
+	local, lan := c.localAddrs()
 	// 端口映射与 STUN 并行进行（路由器不支持时可能要等一两秒）
 	var pmEP netip.AddrPort
 	var pmDesc string
@@ -869,6 +871,7 @@ func (c *Conn) UpdateEndpoints(ctx context.Context) bool {
 	c.mu.Lock()
 	changed := !slices.Equal(local, c.localEPs) || !slices.Equal(uniq, c.stunEPs) || nat != c.nat || pmEP != c.pmEP || ipv6 != c.ipv6
 	c.localEPs, c.stunEPs, c.nat, c.ipv6 = local, uniq, nat, ipv6
+	c.lanPrefixes = lan
 	c.pmEP, c.pmDesc = pmEP, pmDesc
 	if nat == "hard" {
 		clear(c.observed)
@@ -882,20 +885,22 @@ func (c *Conn) UpdateEndpoints(ctx context.Context) bool {
 
 // LocalFingerprint 返回本机网卡地址的指纹，用于检测网络变化。
 func (c *Conn) LocalFingerprint() string {
-	return fmt.Sprint(c.localAddrs())
+	eps, _ := c.localAddrs()
+	return fmt.Sprint(eps)
 }
 
-func (c *Conn) localAddrs() []netip.AddrPort {
+// localAddrs 返回本机候选地址，以及这些网卡所在的网段（用于判断对端是否在同一局域网）。
+func (c *Conn) localAddrs() (eps []netip.AddrPort, lan []netip.Prefix) {
 	if c.pconn == nil {
-		return nil
+		return nil, nil
 	}
 	la := c.pconn.LocalAddr().(*net.UDPAddr).AddrPort()
 	if a := la.Addr().Unmap(); !a.IsUnspecified() {
-		return []netip.AddrPort{netip.AddrPortFrom(a, c.port)}
+		return []netip.AddrPort{netip.AddrPortFrom(a, c.port)}, nil
 	}
 	ifs, err := net.Interfaces()
 	if err != nil {
-		return nil
+		return nil, nil
 	}
 	var v4, v6 []netip.AddrPort
 	for _, ifc := range ifs {
@@ -916,6 +921,15 @@ func (c *Conn) localAddrs() []netip.AddrPort {
 			if !c.usableAddr(ip) {
 				continue
 			}
+			ones, bits := ipn.Mask.Size()
+			if ip.Is4() && bits == 128 {
+				ones -= 96
+			}
+			if ones > 0 && ones < ip.BitLen() {
+				if pfx, err := ip.Prefix(ones); err == nil && !slices.Contains(lan, pfx) {
+					lan = append(lan, pfx)
+				}
+			}
 			ap := netip.AddrPortFrom(ip, c.port)
 			if ip.Is4() {
 				v4 = append(v4, ap)
@@ -929,7 +943,38 @@ func (c *Conn) localAddrs() []netip.AddrPort {
 	}
 	slices.SortFunc(v4, func(a, b netip.AddrPort) int { return a.Compare(b) })
 	slices.SortFunc(v6, func(a, b netip.AddrPort) int { return a.Compare(b) })
-	return append(v4, v6...)
+	return append(v4, v6...), lan
+}
+
+// isLANLocked 判断对端地址是否在本机所在的局域网内：私有地址（192.168.x.x、10.x.x.x、fd00::/8 等），
+// 或与本机某块网卡同网段（例如同一路由器下的 IPv6 公网地址，前缀相同）。
+func (c *Conn) isLANLocked(a netip.Addr) bool {
+	a = a.Unmap()
+	if a.IsPrivate() || a.IsLoopback() || a.IsLinkLocalUnicast() {
+		return true
+	}
+	for _, p := range c.lanPrefixes {
+		if p.Contains(a) {
+			return true
+		}
+	}
+	return false
+}
+
+// betterPath 判断新测到的路径（addr，延迟 lat）是否应替换当前路径（cur，延迟 curLat）。
+// 局域网路径优先：延迟相近时选局域网；同类路径之间要明显更快才切换，避免来回抖动。
+func betterPath(lanNew bool, lat time.Duration, lanCur bool, curLat time.Duration) bool {
+	switch {
+	case lanNew == lanCur:
+		// 同类路径：快 20% 且至少 1ms
+		return lat < curLat*4/5 && curLat-lat > time.Millisecond
+	case lanNew:
+		// 换到局域网：不比当前慢太多即可（单次测量有抖动，手机 Wi-Fi 省电时尤其明显）
+		return lat <= curLat*3/2+2*time.Millisecond
+	default:
+		// 离开局域网：公网路径必须快很多（门槛比换到局域网高，避免在两者之间反复切换）
+		return curLat > lat*2+5*time.Millisecond
+	}
 }
 
 // skipInterface 排除虚拟网卡（容器网桥、其他 VPN 等），减少无用的探测。

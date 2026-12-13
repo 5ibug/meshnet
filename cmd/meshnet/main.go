@@ -679,7 +679,11 @@ func printStatus(s *client.Status) {
 		var conn string
 		switch p.Path {
 		case "direct":
-			conn = fmt.Sprintf("直连 %s  %.1f ms", p.Addr, p.LatencyMs)
+			name := "直连"
+			if p.LAN {
+				name = "局域网直连"
+			}
+			conn = fmt.Sprintf("%s %s  %.1f ms", name, p.Addr, p.LatencyMs)
 			if p.LossPct >= 1 {
 				conn += fmt.Sprintf("  丢包 %.0f%%", p.LossPct)
 			}
@@ -732,6 +736,10 @@ func osName(s string) string {
 		return "Windows"
 	case "linux":
 		return "Linux"
+	case "ios":
+		return "iOS"
+	case "android":
+		return "Android"
 	}
 	return s
 }

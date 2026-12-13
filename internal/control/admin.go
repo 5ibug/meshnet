@@ -254,6 +254,7 @@ type adminPeer struct {
 	LatencyMs float64 `json:"latency_ms,omitempty"`
 	LossPct   float64 `json:"loss_pct,omitempty"`
 	Copies    int     `json:"copies,omitempty"`
+	LAN       bool    `json:"lan,omitempty"`
 }
 
 type adminDevice struct {
@@ -312,7 +313,7 @@ func (s *Server) adminDevicesLocked() []adminDevice {
 				if pd == nil {
 					continue
 				}
-				ap := adminPeer{ID: pd.ID, Name: pd.Name, Direct: ps.Direct, LatencyMs: ps.LatencyMs, LossPct: ps.LossPct, Copies: ps.Copies}
+				ap := adminPeer{ID: pd.ID, Name: pd.Name, Direct: ps.Direct, LatencyMs: ps.LatencyMs, LossPct: ps.LossPct, Copies: ps.Copies, LAN: ps.LAN}
 				if ps.Addr.IsValid() {
 					ap.Addr = ps.Addr.String()
 				}

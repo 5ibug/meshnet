@@ -107,6 +107,7 @@ type PeerInfo struct {
 	LatencyMs float64 `json:"latency_ms,omitempty"`
 	LossPct   float64 `json:"loss_pct,omitempty"`
 	Copies    int     `json:"copies,omitempty"`
+	LAN       bool    `json:"lan,omitempty"` // 直连地址在局域网内
 	// WireGuard 统计
 	RxBytes       uint64    `json:"rx_bytes"`
 	TxBytes       uint64    `json:"tx_bytes"`
@@ -199,7 +200,7 @@ func (e *engine) Status() *Status {
 				if ps.Addr.IsValid() {
 					pi.Addr = ps.Addr.String()
 				}
-				pi.LatencyMs, pi.LossPct, pi.Copies = ps.LatencyMs, ps.LossPct, ps.Copies
+				pi.LatencyMs, pi.LossPct, pi.Copies, pi.LAN = ps.LatencyMs, ps.LossPct, ps.Copies, ps.LAN
 			}
 		}
 		if ws, ok := wgStats[p.NodeKey.Hex()]; ok {
