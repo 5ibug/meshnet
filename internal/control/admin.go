@@ -284,7 +284,7 @@ func (s *Server) adminDevicesLocked() []adminDevice {
 	for _, d := range s.devices {
 		ad := adminDevice{
 			ID: d.ID, Name: d.Name, DNSName: protocol.FQDN(d.Name), User: d.User, OS: d.OS, IP: d.IP,
-			Online: s.online[d.NodeKey], LastSeen: d.LastSeen, Created: d.Created,
+			Online: s.online[d.NodeKey], LastSeen: d.LastSeen, Created: d.Created, Version: d.Version,
 			Endpoints: []string{}, Peers: []adminPeer{},
 			Routes: append([]netip.Prefix{}, d.Routes...), ApprovedRoutes: append([]netip.Prefix{}, effectiveRoutes(d)...),
 		}
@@ -294,7 +294,10 @@ func (s *Server) adminDevicesLocked() []adminDevice {
 			for _, ep := range rep.Endpoints {
 				ad.Endpoints = append(ad.Endpoints, ep.String())
 			}
-			ad.NAT, ad.IPv6, ad.PortMap, ad.Version = rep.NAT, rep.IPv6, rep.PortMap, rep.Version
+			ad.NAT, ad.IPv6, ad.PortMap = rep.NAT, rep.IPv6, rep.PortMap
+			if rep.Version != "" {
+				ad.Version = rep.Version
+			}
 			if len(s.relayNodes) > 0 {
 				ad.HomeRelay = s.relayNameLocked(rep.HomeRelay)
 			}

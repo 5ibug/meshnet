@@ -2,13 +2,17 @@ package control
 
 import (
 	"encoding/json"
+	"net/http"
+	"net/http/httptest"
 	"net/netip"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/5ibug/meshnet/internal/key"
+	"github.com/5ibug/meshnet/internal/protocol"
 )
 
 func newKey(t *testing.T) key.Public {
@@ -203,5 +207,33 @@ func TestStoreRejectsNewerSchema(t *testing.T) {
 	srv.Close()
 	if _, err := New(Options{DataPath: path, Logf: t.Logf}); err == nil {
 		t.Fatal("数据库版本比程序新时应拒绝启动")
+	}
+}
+
+// 设备上报的客户端版本会保存下来，重启后、设备离线时后台仍能看到。
+func TestDeviceVersionPersisted(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "data.db")
+	srv := openTestServer(t, path)
+	srv.CreateUser("alice", "alicepass", false)
+	ts := httptest.NewServer(srv)
+	tok, self, _ := registerDevice(t, ts.URL, "alice", "alicepass", "laptop")
+	if c := report(t, ts.URL, tok, protocol.ReportRequest{Version: "0.5.0"}); c != http.StatusNoContent {
+		t.Fatalf("上报失败: %d", c)
+	}
+	report(t, ts.URL, tok, protocol.ReportRequest{Version: "0.6.0"})
+	report(t, ts.URL, tok, protocol.ReportRequest{})                                  // 旧客户端不带版本：保留上次的
+	report(t, ts.URL, tok, protocol.ReportRequest{Version: strings.Repeat("9", 100)}) // 过长的忽略
+	ts.Close()
+	srv.Close()
+
+	srv = openTestServer(t, path)
+	srv.mu.Lock()
+	defer srv.mu.Unlock()
+	devs := srv.adminDevicesLocked()
+	if len(devs) != 1 || devs[0].Name != "laptop" || devs[0].Online {
+		t.Fatalf("设备不对: %+v", devs)
+	}
+	if devs[0].Version != "0.6.0" || srv.devices[self.NodeKey].Version != "0.6.0" {
+		t.Fatalf("版本没保存: %q", devs[0].Version)
 	}
 }

@@ -118,7 +118,7 @@ function render(r) {
     case "needs_login":
       setPill("未登录");
       showNotice("登录 MeshNet",
-        "在浏览器中登录账号并批准本设备。还没有账号可以在打开的网页上注册。",
+        "在浏览器中登录账号并批准本设备。还没有账号可以在打开的网页上注册；网页上登录着其他账号时，点“换一个账号登录”。",
         [button("在浏览器中登录", true, login)]);
       return;
     case "logging_in":
@@ -311,6 +311,7 @@ function renderApp(r) {
   if (u) $("#upd-banner-text").textContent = `新版本 ${u.version} 可以${installable(u) ? "安装" : "下载"}` + (a.skipped ? "（已跳过）" : "");
   if (u && a.prompt && updShowing !== u.version && !$("#upd").open) openUpdate(u, a.version);
   if (a.check_now) checkUpdate();
+  if (a.ask_logout) setTimeout(logout, 300); // 托盘菜单点了“退出登录”：等窗口显示出来再确认
 }
 
 // installable 判断窗口程序能否自动安装 u（macOS / Windows，安装包带校验值）。
@@ -440,11 +441,14 @@ async function install() {
   act(() => api("POST", "/install"), "后台服务已安装");
 }
 
-$("#logout").addEventListener("click", () => {
-  if (confirm("注销本设备？设备会从网络中移除，之后需要重新登录。")) {
-    act(() => api("POST", "/logout"), "已注销本设备");
+function logout() {
+  const st = last && last.status;
+  const who = st && st.user ? `账号 ${st.user} ` : "当前账号";
+  if (confirm(`退出登录？本设备会从${who}的网络中移除。之后可以点“在浏览器中登录”，登录同一个或其他账号。`)) {
+    act(() => api("POST", "/logout"), "已退出登录");
   }
-});
+}
+$("#logout").addEventListener("click", logout);
 $("#panel").addEventListener("click", () => {
   const server = (last && last.status && last.status.server) || (last && last.server) || "";
   act(() => api("POST", "/open", { url: server.replace(/\/+$/, "") + "/user/" }));

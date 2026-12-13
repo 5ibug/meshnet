@@ -31,7 +31,7 @@ type store struct {
 	relays   map[string]string
 }
 
-const schemaVersion = 4
+const schemaVersion = 5
 
 var migrations = []string{
 	// 1：初始结构
@@ -94,6 +94,8 @@ var migrations = []string{
 	);`,
 	// 4：中继节点的 STUN 端口（0 表示不提供）
 	`ALTER TABLE relay_nodes ADD COLUMN stun_port INTEGER NOT NULL DEFAULT 3478;`,
+	// 5：设备最近一次上报的客户端版本
+	`ALTER TABLE devices ADD COLUMN version TEXT NOT NULL DEFAULT '';`,
 }
 
 // dbPath 返回数据库文件路径。兼容旧参数：-data xxx.json 时使用同目录下的 xxx.db。
@@ -195,14 +197,14 @@ func (st *store) load() (*persisted, error) {
 		return nil, err
 	}
 
-	rows, err = st.db.Query(`SELECT id, user, name, os, node_key, ip, token_hash, created, last_seen, routes, approved_routes FROM devices`)
+	rows, err = st.db.Query(`SELECT id, user, name, os, node_key, ip, token_hash, created, last_seen, routes, approved_routes, version FROM devices`)
 	if err != nil {
 		return nil, err
 	}
 	for rows.Next() {
 		d := &deviceRec{}
 		var nk, ip, created, seen, routes, approved string
-		if err := rows.Scan(&d.ID, &d.User, &d.Name, &d.OS, &nk, &ip, &d.TokenHash, &created, &seen, &routes, &approved); err != nil {
+		if err := rows.Scan(&d.ID, &d.User, &d.Name, &d.OS, &nk, &ip, &d.TokenHash, &created, &seen, &routes, &approved, &d.Version); err != nil {
 			rows.Close()
 			return nil, err
 		}
@@ -386,10 +388,10 @@ func (st *store) save(p *persisted) error {
 		if st.devices[d.ID] == sig {
 			continue
 		}
-		if _, err := tx.Exec(`INSERT OR REPLACE INTO devices (id, user, name, os, node_key, ip, token_hash, created, last_seen, routes, approved_routes)
-			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		if _, err := tx.Exec(`INSERT OR REPLACE INTO devices (id, user, name, os, node_key, ip, token_hash, created, last_seen, routes, approved_routes, version)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 			d.ID, d.User, d.Name, d.OS, d.NodeKey.String(), d.IP.String(), d.TokenHash, fmtTime(d.Created), fmtTime(d.LastSeen),
-			fmtPrefixes(d.Routes), fmtPrefixes(d.ApprovedRoutes)); err != nil {
+			fmtPrefixes(d.Routes), fmtPrefixes(d.ApprovedRoutes), d.Version); err != nil {
 			return fmt.Errorf("保存设备 %s: %w", d.Name, err)
 		}
 	}

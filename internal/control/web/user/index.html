@@ -60,6 +60,7 @@
     <h1>批准设备登录</h1>
     <div id="auth-body">
       <p class="auth-lead">一台设备正在请求登录你的账号 <strong id="auth-user"></strong>。批准后，它会加入你的网络，能访问你的其他设备。</p>
+      <p class="auth-switch">不是这个账号？<button class="btn-text" type="button" id="auth-switch">换一个账号登录</button></p>
       <dl class="auth-facts">
         <dt>设备名</dt><dd id="auth-host"></dd>
         <dt>系统</dt><dd id="auth-os"></dd>
@@ -103,7 +104,7 @@
     <div class="panel table-wrap" id="devices-table">
       <table>
         <thead>
-          <tr><th>设备</th><th>虚拟 IP</th><th>状态</th><th>到其他设备的连接</th><th>最后在线</th><th><span class="sr">操作</span></th></tr>
+          <tr><th>设备</th><th>虚拟 IP</th><th>状态</th><th>客户端版本</th><th>到其他设备的连接</th><th>最后在线</th><th><span class="sr">操作</span></th></tr>
         </thead>
         <tbody id="device-rows"></tbody>
       </table>

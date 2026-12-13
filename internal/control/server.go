@@ -71,6 +71,8 @@ type deviceRec struct {
 	// Routes 是设备申请转发的局域网网段（子网路由），ApprovedRoutes 是账号主人已批准的部分。
 	Routes         []netip.Prefix `json:"routes,omitempty"`
 	ApprovedRoutes []netip.Prefix `json:"approved_routes,omitempty"`
+	// Version 是设备最近一次上报的客户端版本号。
+	Version string `json:"version,omitempty"`
 }
 
 type persisted struct {
@@ -801,6 +803,10 @@ func (s *Server) handleReport(w http.ResponseWriter, r *http.Request) {
 		s.reports[d.NodeKey].RelayLatency = nil
 	}
 	d.LastSeen = time.Now()
+	if v := req.Version; v != "" && len(v) <= 64 && v != d.Version {
+		d.Version = v
+		s.saveLocked()
+	}
 	s.setAdvertisedLocked(d, req.Routes)
 	// 候选地址变化才需要通知其他设备（连接方式变化只用于后台展示）
 	if old == nil || !sameAddrs(old.Endpoints, req.Endpoints) || old.HomeRelay != req.HomeRelay {

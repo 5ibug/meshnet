@@ -529,7 +529,7 @@ func (s *Server) pendingForUserLocked(w http.ResponseWriter, r *http.Request, us
 		return nil
 	}
 	if d := s.devices[p.NodeKey]; d != nil && d.User != user {
-		writeErr(w, http.StatusForbidden, "该设备已登录其他账号，请先在设备上退出登录")
+		writeErr(w, http.StatusForbidden, "这台设备属于另一个账号。请用那个账号批准，或先在设备上退出登录")
 		return nil
 	}
 	return p

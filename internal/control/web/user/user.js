@@ -167,6 +167,12 @@ async function decide(approve) {
   }
 }
 
+// 浏览器里登录着别的账号：退出网页登录后用另一个账号登录，授权码保留在地址里，登录后回到批准页。
+$("#auth-switch").addEventListener("click", async () => {
+  try { await api("POST", "/logout"); } catch { /* 忽略 */ }
+  showLogin(false);
+});
+
 $("#auth-approve").addEventListener("click", () => decide(true));
 $("#auth-deny").addEventListener("click", () => decide(false));
 
@@ -203,7 +209,10 @@ window.addEventListener("hashchange", route);
 async function refresh() {
   if (!me) return;
   try {
-    if (currentTab() === "devices") renderDevices(await api("GET", "/devices"));
+    if (currentTab() === "devices") {
+      await loadLatest();
+      renderDevices(await api("GET", "/devices"));
+    }
     else renderAccount();
   } catch (e) {
     if (!(e instanceof AuthError)) toast(e.message, true);
@@ -211,6 +220,25 @@ async function refresh() {
 }
 
 // ---------- 设备 ----------
+
+// latestVersion 是官网已发布的最新版本，用来提示哪些设备的客户端可以更新。
+let latestVersion = null;
+
+async function loadLatest() {
+  if (latestVersion !== null) return;
+  latestVersion = "";
+  try {
+    const r = await fetch("/api/releases").then((res) => res.json());
+    latestVersion = (r.releases && r.releases[0] && r.releases[0].version) || "";
+  } catch { /* 不提示更新 */ }
+}
+
+function versionCell(d) {
+  if (!d.version) return h("td", null, h("span", { class: "cell-sub" }, "未知"));
+  const old = latestVersion && cmpVer(d.version, latestVersion) < 0;
+  return h("td", { class: "ver" }, d.version,
+    old ? h("span", { class: "cell-sub" }, `可更新到 ${latestVersion}`) : null);
+}
 
 function renderDevices(devs) {
   const online = devs.filter((d) => d.online).length;
@@ -241,6 +269,7 @@ function deviceRow(d) {
     h("td", null, d.name, h("span", { class: "cell-sub" }, osName(d.os) + (d.dns_name ? "  ·  " + d.dns_name : "")), routesInfo(d)),
     h("td", { class: "ip" }, d.ip),
     h("td", null, h("span", { class: "state" + (d.online ? "" : " off") }, d.online ? "在线" : "离线")),
+    versionCell(d),
     h("td", null, via),
     h("td", null, d.online ? "现在" : fmtAgo(d.last_seen)),
     h("td", { class: "actions" },

@@ -70,6 +70,21 @@ function natName(n) {
   return { none: "无（公网 IP）", easy: "锥型，易打洞", hard: "对称型，难打洞" }[n] || "未知";
 }
 
+// cmpVer 比较两个版本号（如 0.6.0、0.6.0-rc1），a 较新返回正数；无法解析返回 0。
+function cmpVer(a, b) {
+  const parse = (v) => {
+    const m = /^v?(\d+)\.(\d+)\.(\d+)(-.+)?$/.exec(v || "");
+    return m && { n: [+m[1], +m[2], +m[3]], pre: m[4] || "" };
+  };
+  const x = parse(a), y = parse(b);
+  if (!x || !y) return 0;
+  for (let i = 0; i < 3; i++) if (x.n[i] !== y.n[i]) return x.n[i] - y.n[i];
+  if (x.pre === y.pre) return 0;
+  if (!x.pre) return 1;
+  if (!y.pre) return -1;
+  return x.pre < y.pre ? -1 : 1;
+}
+
 const OS_NAMES = { darwin: "macOS", windows: "Windows", linux: "Linux" };
 const osName = (os) => OS_NAMES[os] || os || "未知系统";
 

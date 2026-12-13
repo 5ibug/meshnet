@@ -123,6 +123,7 @@ textarea {
 .auth-facts dt { color: var(--muted); }
 .auth-facts dd { margin: 0; font-weight: 600; overflow-wrap: anywhere; }
 .auth-code { font-size: 22px; letter-spacing: .12em; font-variant-numeric: tabular-nums; }
+.auth-switch { margin: 0; font-size: 13px; color: var(--muted); }
 .auth-warn { margin: 0; font-size: 13px; color: var(--muted); }
 .auth-actions { display: flex; gap: 10px; }
 #auth-body, #auth-result { display: grid; gap: 14px; }
@@ -202,6 +203,7 @@ td.actions { text-align: right; }
 td.actions .btn-text + .btn-text { margin-left: 10px; }
 .cell-sub { display: block; font-size: 12px; color: var(--muted); }
 .ip { font-variant-numeric: tabular-nums; }
+.ver { font-variant-numeric: tabular-nums; white-space: nowrap; }
 .empty { color: var(--muted); padding: 24px 16px; margin: 0; }
 
 .state { display: inline-flex; align-items: center; gap: 6px; }

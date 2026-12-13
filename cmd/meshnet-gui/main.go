@@ -47,7 +47,8 @@ type gui struct {
 	icon string
 	upd  *updater
 
-	checkNow bool // 托盘菜单点了“检查更新”：窗口页面下次刷新时执行检查并显示结果
+	checkNow  bool // 托盘菜单点了“检查更新”：窗口页面下次刷新时执行检查并显示结果
+	askLogout bool // 托盘菜单点了“退出登录”：窗口页面下次刷新时请用户确认
 }
 
 func main() {
@@ -299,6 +300,14 @@ func (g *gui) buildMenu(st *client.Status, err error) {
 			panel := strings.TrimRight(st.Server, "/") + "/user/"
 			m.Add("网页面板").OnClick(func(*application.Context) { g.app.Browser.OpenURL(panel) })
 		}
+		if st.State != "needs_login" && st.State != "logging_in" {
+			m.Add("退出登录 / 切换账号…").OnClick(func(*application.Context) {
+				g.mu.Lock()
+				g.askLogout = true
+				g.mu.Unlock()
+				g.show()
+			})
+		}
 	}
 	m.AddSeparator()
 	m.Add("检查更新…").OnClick(func(*application.Context) {
@@ -525,7 +534,8 @@ func (g *gui) appState() map[string]any {
 	a["os"] = runtime.GOOS
 	g.mu.Lock()
 	a["check_now"] = g.checkNow
-	g.checkNow = false
+	a["ask_logout"] = g.askLogout
+	g.checkNow, g.askLogout = false, false
 	g.mu.Unlock()
 	return a
 }
