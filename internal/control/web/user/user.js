@@ -253,6 +253,17 @@ function renderDevices(devs) {
   $("#up-cmd").textContent = `meshnet up --server ${me.server}`;
   renderDeviceList(devs);
   $("#devices-table").hidden = first;
+  renderTopology(devs);
+}
+
+// 至少两台设备时显示拓扑图：一眼看出哪些设备之间是直连、哪些在绕中继。
+function renderTopology(devs) {
+  const panel = $("#my-topo");
+  panel.hidden = devs.length < 2;
+  if (panel.hidden) return;
+  const links = linkPairs(devs);
+  drawTopology($("#topo"), devs, links);
+  renderLinkList($("#link-list"), devs, links);
 }
 
 function deviceRow(d) {

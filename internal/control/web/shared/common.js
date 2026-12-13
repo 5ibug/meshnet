@@ -299,3 +299,155 @@ function connectionInfo(d) {
     links.length ? links : h("span", { class: "cell-sub" }, d.endpoints.length ? "暂无其他在线设备" : "客户端未上报（旧版本）"),
     info.length ? h("span", { class: "cell-sub" }, info.join("，")) : null);
 }
+
+// ---------- 网络拓扑 ----------
+// 用户后台画自己的设备，管理后台按账号查看。同一账号的设备才互通，所以一张图只画一个账号。
+
+// linkPairs 把设备互相上报的对端状态合并成设备对：两端都在线才算；
+// 任一方报告直连即算直连，延迟取较小值，丢包取较大值。
+function linkPairs(devs) {
+  const byId = new Map(devs.map((d) => [d.id, d]));
+  const pairs = new Map();
+  for (const d of devs) {
+    if (!d.online) continue;
+    for (const p of d.peers || []) {
+      const o = byId.get(p.id);
+      if (!o || !o.online) continue;
+      const [a, b] = d.id < o.id ? [d, o] : [o, d];
+      const k = a.id + "|" + b.id;
+      let l = pairs.get(k);
+      if (!l) pairs.set(k, l = { a, b, direct: false, latency: 0, loss: 0, addr: "" });
+      if (p.direct) l.direct = true;
+      if (p.latency_ms && (!l.latency || p.latency_ms < l.latency)) l.latency = p.latency_ms;
+      l.loss = Math.max(l.loss, p.loss_pct || 0);
+      if (p.addr && !l.addr) l.addr = p.addr;
+    }
+  }
+  return [...pairs.values()].sort((x, y) => (x.direct - y.direct) || x.a.name.localeCompare(y.a.name));
+}
+
+// linkText 是一对设备连接状态的简短说明，例如「直连，12 ms」「经中继，丢包 8%」。
+function linkText(l) {
+  return [l.direct ? "直连" : "经中继",
+    l.latency ? Math.round(l.latency) + " ms" : "",
+    l.loss >= 1 ? `丢包 ${Math.round(l.loss)}%` : ""].filter(Boolean).join("，");
+}
+
+// 中文和较宽的拉丁字母占两格，完整名称放在提示里。
+function shortName(name, width) {
+  let used = 0, prefix = "";
+  for (const ch of name) {
+    used += ch.charCodeAt(0) > 255 || /[MWmw@%]/.test(ch) ? 2 : 1;
+    if (used > width) return prefix + "…";
+    prefix += ch;
+  }
+  return name;
+}
+
+// 少量设备分两排摆放；更多设备沿两侧弧线等距排列，名称和 IP 朝外。
+function drawTopology(svg, devs, links) {
+  svg.replaceChildren();
+  const n = devs.length;
+  if (!n) return;
+  const legend = svg.closest(".topo").querySelector(".legend");
+  const direct = links.filter((l) => l.direct).length;
+  legend.querySelector(".count-direct").textContent = direct;
+  legend.querySelector(".count-relay").textContent = links.length - direct;
+  legend.querySelector(".count-offline").textContent = devs.filter((d) => !d.online).length;
+
+  const compact = n <= 4;
+  const width = compact ? 390 : 520;
+  const rows = Math.floor((n - 1) / 2);
+  const hasBottom = n % 2 === 0;
+  const span = Math.max(108, (rows - 1) * 60);
+  const height = n <= 2 ? 138 : compact ? 276 : 130 + span + (hasBottom ? 130 : 50);
+  const dense = links.length > 8;
+  svg.setAttribute("viewBox", `0 0 ${width} ${height}`);
+  svg.classList.toggle("compact", compact);
+  svg.classList.toggle("dense", dense);
+  const pos = new Map();
+  devs.forEach((d, i) => {
+    if (compact) {
+      const top = n >= 3 && i < n - 2;
+      const single = n === 1 || (n === 3 && top);
+      const left = i === 0 || i === n - 2;
+      const x = single ? width / 2 : left ? 78 : width - 78;
+      const y = n <= 2 ? 48 : top ? 76 : height - 76;
+      pos.set(d.id, { x, y, top });
+    } else if (i === 0 || (hasBottom && i === n / 2)) {
+      pos.set(d.id, { x: width / 2, y: i === 0 ? 76 : height - 76, top: i === 0 });
+    } else {
+      const side = i <= rows ? 1 : -1;
+      const t = (Math.min(i, n - i) - 1) / (rows - 1);
+      const x = width / 2 + side * (96 + 23 * Math.sin(t * Math.PI));
+      pos.set(d.id, { x, y: 130 + t * span, side });
+    }
+  });
+
+  const lines = s("g"), labels = s("g"), nodes = s("g");
+  const badges = [];
+  for (const l of links) {
+    const a = pos.get(l.a.id), b = pos.get(l.b.id);
+    if (!a || !b) continue;
+    const tip = `${l.a.name} ⇄ ${l.b.name}：${linkText(l)}`;
+    lines.append(s("line", { x1: a.x, y1: a.y, x2: b.x, y2: b.y, class: l.direct ? "link-direct" : "link-relay" },
+      s("title", null, tip)));
+    // 密集图只标注中继，避免大量延迟标签遮挡连线。
+    if (n > 8 || (l.direct && (dense || !l.latency))) continue;
+    const text = l.direct ? Math.round(l.latency) + " ms" : "中继";
+    // 交叉连线的中点可能重合。沿线错开标签，放不下时仍可在明细中查看。
+    const w = l.direct ? 16 + text.length * 7 : 46;
+    const diagonal = n === 4 && a.x !== b.x && a.y !== b.y;
+    for (const t of diagonal ? [.32, .68] : [.5, .32, .68]) {
+      const x = a.x + (b.x - a.x) * t, y = a.y + (b.y - a.y) * t;
+      if (badges.some((p) => Math.abs(p.x - x) < (p.w + w) / 2 + 5 && Math.abs(p.y - y) < 29)) continue;
+      if ([...pos.values()].some((p) => Math.abs(p.x - x) < w / 2 + 24 && Math.abs(p.y - y) < 36)) continue;
+      badges.push({ x, y, w });
+      labels.append(s("g", { class: "link-badge " + (l.direct ? "direct" : "relay"), transform: `translate(${x} ${y})` },
+        s("title", null, tip), s("rect", { x: -w / 2, y: -12, width: w, height: 24, rx: 12 }),
+        s("text", { class: "link-label", y: 4, "text-anchor": "middle" }, text)));
+      break;
+    }
+  }
+
+  for (const d of devs) {
+    const { x, y, side, top } = pos.get(d.id);
+    const tip = [`${d.name}（${osName(d.os)}）`, `虚拟 IP ${d.ip}`,
+      d.online ? "在线" : "离线，最后在线 " + fmtAgo(d.last_seen)];
+    if (d.nat) tip.push("NAT " + natName(d.nat) + (d.ipv6 ? "，IPv6 可用" : ""));
+    if (d.home_relay) tip.push("常驻中继 " + d.home_relay);
+    const lx = side ? side * 29 : 0, ly = side ? -2 : top ? -48 : 43;
+    const anchor = side ? (side > 0 ? "start" : "end") : "middle";
+    nodes.append(s("g", { class: "topo-node", transform: `translate(${x} ${y})`, "text-anchor": anchor },
+      s("title", null, tip.join("\n")),
+      s("circle", { r: 19, class: d.online ? "n-on" : "n-off" }),
+      d.online ? s("use", { class: "icon", href: "/assets/icons.svg#devices", x: -10, y: -10, width: 20, height: 20 }) : null,
+      s("text", { x: lx, y: ly, class: "label" + (d.online ? "" : " off") }, shortName(d.name, side ? 10 : 13)),
+      s("text", { x: lx, y: ly + 17, class: "sub" }, d.ip)));
+  }
+  svg.append(lines, labels, nodes);
+}
+
+// renderLinkList 在拓扑图旁列出每一对在线设备的连接情况。
+function renderLinkList(list, devs, links) {
+  const online = devs.filter((d) => d.online).length;
+  if (!links.length) {
+    list.replaceChildren(h("li", { class: "link-empty" }, online < 2
+      ? "至少两台设备同时在线时，这里会显示连接状态。"
+      : "设备尚未上报连接状态，稍后会自动刷新。"));
+    return;
+  }
+  const items = links.map((l) => {
+    const [state, ...stats] = linkText(l).split("，");
+    return h("li", { class: l.direct ? "direct" : "relay" },
+      h("span", { class: "link-pair" }, h("span", null, l.a.name),
+        h("span", { class: "link-sep", "aria-hidden": "true" }, "⇄"), h("span", null, l.b.name)),
+      h("span", { class: "link-state" }, h("span", { class: "state" }, state),
+        stats.map((stat) => h("span", { class: "num" }, stat))));
+  });
+  if (links.some((l) => !l.direct)) {
+    items.push(h("li", { class: "link-hint" }, icon("relays"),
+      "经中继也能正常连接，速度和延迟受中继服务器影响。可尝试在路由器上开启 UPnP，帮助设备直连。"));
+  }
+  list.replaceChildren(...items);
+}

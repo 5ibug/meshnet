@@ -102,6 +102,25 @@
       <span class="toolbar-sub" id="device-count"></span>
       <button id="toggle-add" class="btn btn-primary" aria-expanded="false" aria-controls="add-guide" hidden><svg class="icon" aria-hidden="true"><use href="/assets/icons.svg#plus"/></svg>添加设备</button>
     </div>
+    <figure class="panel topo" id="my-topo" hidden>
+      <figcaption>
+        <div class="topo-title"><svg class="icon" aria-hidden="true"><use href="/assets/icons.svg#network"/></svg><h2>网络拓扑</h2></div>
+        <ul class="legend">
+          <li><svg width="22" height="8" aria-hidden="true"><line x1="0" y1="4" x2="22" y2="4" class="l-direct"/></svg>直连<b class="count-direct"></b></li>
+          <li><svg width="22" height="8" aria-hidden="true"><line x1="0" y1="4" x2="22" y2="4" class="l-relay"/></svg>经中继<b class="count-relay"></b></li>
+          <li><svg width="10" height="10" aria-hidden="true"><circle cx="5" cy="5" r="4" class="n-off"/></svg>离线<b class="count-offline"></b></li>
+        </ul>
+      </figcaption>
+      <div class="topo-body">
+        <div class="topo-map">
+          <svg class="topo-graph" id="topo" role="img" aria-label="我的设备连接拓扑图"></svg>
+        </div>
+        <div class="topo-details">
+          <h3>连接明细</h3>
+          <ul class="link-list" id="link-list" aria-label="设备之间的连接"></ul>
+        </div>
+      </div>
+    </figure>
     <div class="panel table-wrap" id="devices-table" hidden>
       <div class="filters">
         <div class="search"><svg class="icon" aria-hidden="true"><use href="/assets/icons.svg#search"/></svg><input type="search" id="device-filter" placeholder="搜索设备名、IP、域名" aria-label="筛选设备"></div>

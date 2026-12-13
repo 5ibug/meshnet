@@ -128,25 +128,6 @@ input:not([type=checkbox]):focus, select:focus, textarea:focus {
 .metric strong { display: block; margin-top: 8px; font-size: 29px; line-height: 1.35; font-variant-numeric: tabular-nums; }
 .metric small { font-size: 14px; font-weight: 500; color: var(--muted); }
 .overview { display: grid; grid-template-columns: minmax(0, 1fr) minmax(285px, 29%); gap: 20px; align-items: start; }
-.topo { padding: 0; overflow: hidden; }
-.topo figcaption { display: flex; align-items: center; flex-wrap: wrap; padding: 20px 24px; gap: 14px; justify-content: space-between; border-bottom: 1px solid var(--line-soft); }
-.legend { display: flex; gap: 16px; margin: 0; padding: 0; list-style: none; font-size: 13px; color: var(--muted); }
-.legend li { display: flex; align-items: center; gap: 6px; }
-#topo, .topo-empty { background: radial-gradient(#cedcf4 .9px, transparent 1px) 0 0 / 18px 18px, #fbfdff; }
-#topo { width: 100%; display: block; min-height: 400px; max-height: 620px; }
-#topo.empty-graph { display: none; }
-#topo text { font-size: 13px; fill: var(--muted); paint-order: stroke; stroke: #fbfdff; stroke-width: 4px; stroke-linejoin: round; }
-#topo .label, #topo .hub-label { font-weight: 600; fill: var(--ink); }
-#topo .sub { font-size: 11px; font-variant-numeric: tabular-nums; }
-#topo .label.off { fill: var(--muted); }
-#topo .link-direct, .l-direct { stroke: #16af89; stroke-width: 2.5; }
-#topo .link-relay, .l-relay { stroke: #e39b32; stroke-width: 2; stroke-dasharray: 5 4; }
-.n-on { fill: var(--blue); stroke: #c4d7ff; stroke-width: 4; }
-.n-off { fill: white; stroke: var(--off); stroke-width: 2; }
-.n-relay { fill: var(--blue); }
-.hub-icon { stroke: white; stroke-width: 1.8; fill: none; }
-.topo-empty { padding: 120px 20px; text-align: center; color: var(--muted); }
-.topo-empty::before { content: ""; display: block; margin: 0 auto 18px; width: 65px; height: 65px; background: url(mark.svg) center / contain no-repeat; }
 .side { display: grid; gap: 20px; }
 .side h2 { margin-bottom: 16px; }
 .facts { display: grid; grid-template-columns: auto 1fr; gap: 12px; margin: 0; }
@@ -158,6 +139,125 @@ input:not([type=checkbox]):focus, select:focus, textarea:focus {
 .events li:first-child::before { background: var(--blue); }
 .events li:not(:last-child)::after { content: ""; position: absolute; inset: 18px auto -2px 4px; width: 2px; background: var(--line-soft); }
 .events time, .empty-line { color: var(--muted); font-variant-numeric: tabular-nums; }
+
+/* 连接质量 */
+.main-col { display: grid; grid-template-columns: minmax(0, 1fr); gap: 20px; min-width: 0; }
+.quality, .topo { padding: 0; overflow: hidden; container-type: inline-size; }
+.panel-head { display: flex; align-items: baseline; flex-wrap: wrap; gap: 4px 14px; padding: 18px 22px; }
+.panel-sub { font-size: 13px; color: var(--muted); }
+#quality-empty { border-top: 1px solid var(--line-soft); }
+#quality-table { overflow-x: auto; }
+.quality :is(td, th) { padding-block: 11px; }
+.quality .num { text-align: right; }
+.quality td.num { font-size: 14px; font-weight: 550; }
+.quality .device-total { font-weight: 400; color: var(--muted); }
+.quality td.warn > span { display: inline-block; min-width: 26px; padding: 1px 7px; text-align: center; border-radius: 7px; color: var(--relay); background: #fff3dc; }
+.quality tr.selected { background: var(--tint); box-shadow: inset 3px 0 var(--blue); }
+.account-toggle { display: inline-flex; align-items: center; gap: 10px; font-weight: 600; text-align: left; max-width: 100%; overflow-wrap: anywhere; }
+.account-toggle::after, #close-topo::after {
+  content: ""; width: 6px; height: 6px; flex: none;
+  border: solid currentColor; border-width: 0 1.5px 1.5px 0; transform: rotate(-45deg);
+}
+.selected .account-toggle::after { transform: translateY(-2px) rotate(45deg); }
+.direct-rate { display: flex; align-items: center; gap: 10px; justify-content: flex-end; max-width: 132px; margin-left: auto; }
+.direct-rate progress {
+  appearance: none; width: clamp(44px, 8cqi, 80px); height: 6px; margin-right: auto;
+  background: var(--line-soft); border: 0; border-radius: 6px; overflow: hidden;
+}
+.direct-rate progress::-webkit-progress-bar { background: var(--line-soft); }
+.direct-rate progress::-webkit-progress-value { background: var(--direct); border-radius: 6px; }
+.direct-rate progress::-moz-progress-bar { background: var(--direct); border-radius: 6px; }
+@container (560px < width <= 700px) {
+  .quality :is(td, th) { padding-inline: 8px; }
+  .quality :is(td, th):first-child { padding-left: 16px; }
+  .quality :is(td, th):last-child { padding-right: 16px; }
+}
+@container (max-width: 560px) {
+  .panel-head { padding: 16px; }
+  .quality table, .quality tbody { display: block; }
+  .quality thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  .quality tbody tr {
+    display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px;
+    align-items: center; padding: 10px 16px 15px; border-top: 1px solid var(--line-soft);
+  }
+  .quality tbody tr td { padding: 0; border: 0; }
+  .quality td.num { text-align: left; }
+  .quality td:first-child { grid-column: span 2; font-size: 15px; }
+  .quality td.num::before { content: attr(data-label); display: block; font-size: 12px; font-weight: 400; color: var(--muted); }
+  .quality td:nth-child(5) { grid-column: 1 / -1; display: flex; align-items: center; gap: 12px; }
+  .quality td.num:last-child { grid-area: 1 / 3; text-align: right; font-size: 13px; }
+  .direct-rate, .direct-rate progress { flex: 1; max-width: none; }
+}
+
+/* 网络拓扑 */
+#my-topo { margin-bottom: 20px; }
+.topo figcaption, .topo-title, .legend, .legend li { display: flex; align-items: center; }
+.topo figcaption { gap: 16px; padding: 16px 22px; border-bottom: 1px solid var(--line-soft); }
+.topo-title { gap: 9px; margin-right: auto; }
+.topo-title .icon { color: var(--blue); width: 21px; height: 21px; }
+.legend { flex-wrap: wrap; gap: 8px 18px; margin: 0; padding: 0; list-style: none; font-size: 13px; color: var(--muted); flex: none; }
+.legend li { gap: 6px; }
+.legend b { color: var(--ink-2); font-weight: 600; font-variant-numeric: tabular-nums; }
+#close-topo { flex: none; min-height: 32px; padding: 5px 12px; font-size: 13px; }
+#close-topo::after { transform: translateY(2px) rotate(225deg); }
+.topo-map {
+  display: grid; place-items: center; grid-template-columns: minmax(0, 1fr); max-height: 420px; overflow: auto;
+  background: radial-gradient(#dbe5f6 .9px, transparent 1px) center / 18px 18px, #f8fbff;
+}
+.topo-graph { display: block; width: 100%; max-width: 550px; }
+.topo-graph.compact { max-width: 440px; }
+.topo-graph text { fill: var(--muted); font-size: 13px; font-variant-numeric: tabular-nums; }
+.topo-graph .label { font-size: 15px; font-weight: 600; fill: var(--ink); }
+.topo-graph .label.off { fill: var(--muted); }
+.topo-graph .icon { width: 20px; height: 20px; color: white; }
+.topo-graph .link-direct, .l-direct { stroke: #16af89; stroke-width: 2.5; }
+.topo-graph .link-relay, .l-relay { stroke: #d88b25; stroke-width: 2.5; stroke-dasharray: 5 4; }
+.topo-graph.dense .link-direct { stroke-width: 1.75; stroke-opacity: .65; }
+.topo-graph line:is(.link-direct, .link-relay):hover { stroke-width: 4; stroke-opacity: 1; }
+.link-badge rect { fill: #effcf7; stroke: #97dfcb; }
+.link-badge .link-label { fill: var(--direct); font-size: 12px; font-weight: 600; }
+.link-badge.relay rect { fill: #fff7e8; stroke: #f1c17e; }
+.link-badge.relay .link-label { fill: var(--relay); }
+.n-on { fill: var(--blue); stroke: #dce8ff; stroke-width: 5; }
+.n-off { fill: white; stroke: var(--off); stroke-width: 2; }
+.topo-node:hover .n-on { fill: var(--blue-dark); stroke: #c1d5ff; }
+.topo-node:hover .label { fill: var(--blue-dark); }
+.topo-details { border-top: 1px solid var(--line-soft); padding: 16px 22px 12px; }
+.topo-details h3 { font-size: 14px; margin-bottom: 4px; }
+.link-list { list-style: none; margin: 0; padding: 0; max-height: 270px; overflow-y: auto; font-size: 13px; }
+.link-list li { display: flex; align-items: center; gap: 8px 14px; flex-wrap: wrap; padding: 11px 0; }
+.link-list li + li { border-top: 1px solid var(--line-soft); }
+.link-pair, .link-state { display: flex; align-items: center; gap: 9px; }
+.link-pair { font-weight: 550; min-width: 0; }
+.link-sep { color: var(--muted); font-weight: 400; font-size: 15px; }
+.link-state { margin-left: auto; flex-wrap: wrap; color: var(--muted); }
+.link-state .state::before { width: 14px; height: 0; border-radius: 0; border-top: 2px solid currentColor; }
+.relay .link-state .state { color: var(--relay); background: #fff3dc; }
+.relay .link-state .state::before { border-top-style: dashed; }
+.link-list .link-empty { color: var(--muted); }
+.link-list li.link-hint {
+  flex-wrap: nowrap; align-items: flex-start; gap: 8px; padding: 10px 12px; margin: 4px 0;
+  border: 0; border-radius: var(--r-ctl); background: #fff8eb; color: #87500d; font-size: 12px;
+}
+.link-hint .icon { margin-top: 2px; }
+@container (min-width: 760px) {
+  .topo-body { display: grid; grid-template-columns: 52% minmax(0, 1fr); }
+  .topo-details { border: 0; border-left: 1px solid var(--line-soft); padding: 20px 22px 16px; }
+}
+@container (max-width: 580px) {
+  .topo figcaption { flex-wrap: wrap; gap: 12px; padding: 14px 16px; }
+  .topo-title { flex: 1; }
+  .legend { order: 3; width: 100%; gap: 6px 14px; font-size: 12px; }
+  .legend li { gap: 5px; }
+  .topo-details { padding: 14px 16px 10px; }
+  .link-list { max-height: 240px; }
+}
+@container (max-width: 440px) {
+  .topo-graph:not(.compact) .label { font-size: 17px; }
+  .link-badge .link-label { font-size: 14px; }
+  .link-list li { column-gap: 8px; }
+  .link-pair, .link-state { gap: 6px; }
+}
 
 /* 表格与设备 */
 .table-wrap { padding: 0; overflow-x: auto; }
@@ -315,7 +415,6 @@ dialog p { margin: 0; color: var(--ink-2); }
   .user #admin-link[hidden] + .who { margin-left: auto; }
   .overview { grid-template-columns: minmax(0, 1fr); }
   .side { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  #topo { min-height: 0; }
   .page, .user .page { padding-block: 26px; }
 }
 @media (max-width: 900px) {
@@ -354,12 +453,8 @@ dialog p { margin: 0; color: var(--ink-2); }
   .metric div { font-size: 13px; gap: 6px; }
   .metric .icon { width: 28px; height: 28px; padding: 5px; }
   .metric strong { font-size: 22px; }
-  .topo figcaption { padding: 16px; gap: 10px; }
-  .legend { font-size: 12px; gap: 10px; }
-  .topo-empty { padding-block: 70px; }
-  #topo .label, #topo .hub-label { font-size: 19px; }
-  #topo .sub, #topo .account { font-size: 16px; }
-  #topo .sub { transform: translateY(4px); }
+  .main-col { gap: 14px; }
+  #my-topo { margin-bottom: 14px; }
   .side, #page-settings, #page-account, .add-device, .release-notes { grid-template-columns: minmax(0, 1fr); }
   .guide-intro { padding: 22px; gap: 8px; }
   .guide-intro img { max-width: 210px; }

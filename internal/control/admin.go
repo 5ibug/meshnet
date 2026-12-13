@@ -336,26 +336,33 @@ func (s *Server) adminOverview(w http.ResponseWriter, r *http.Request, admin str
 	devs := s.adminDevicesLocked()
 	online, direct, relayed := 0, 0, 0
 	var relayBytes uint64
-	seen := map[[2]string]bool{}
+	isOnline := map[string]bool{}
 	for _, d := range devs {
 		if d.Online {
 			online++
+			isOnline[d.ID] = true
 		}
 		relayBytes += d.RelaySent
+	}
+	// 设备对：两端都在线才算；双方任一方报告直连即算直连（与网页上的拓扑图一致）
+	pairDirect := map[[2]string]bool{}
+	for _, d := range devs {
 		for _, p := range d.Peers {
+			if !isOnline[d.ID] || !isOnline[p.ID] {
+				continue
+			}
 			pair := [2]string{d.ID, p.ID}
 			if pair[0] > pair[1] {
 				pair[0], pair[1] = pair[1], pair[0]
 			}
-			if seen[pair] {
-				continue
-			}
-			seen[pair] = true
-			if p.Direct {
-				direct++
-			} else {
-				relayed++
-			}
+			pairDirect[pair] = pairDirect[pair] || p.Direct
+		}
+	}
+	for _, d := range pairDirect {
+		if d {
+			direct++
+		} else {
+			relayed++
 		}
 	}
 	admins := 0

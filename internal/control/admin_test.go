@@ -222,3 +222,43 @@ func TestAdmin(t *testing.T) {
 		t.Fatalf("多次输错后应锁定，实际 %d", code)
 	}
 }
+
+// 概览里的设备对：两端都在线才计入，任一方报告直连即算直连（与网页拓扑图规则一致）。
+func TestOverviewLinkPairs(t *testing.T) {
+	srv, err := New(Options{Logf: t.Logf})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ts := httptest.NewServer(srv)
+	defer ts.Close()
+	srv.CreateUser("boss", "bosspass", true)
+	tok := map[string]string{}
+	node := map[string]protocol.Node{}
+	for _, n := range []string{"a", "b", "c", "d"} {
+		tk, self, code := registerDevice(t, ts.URL, "boss", "bosspass", n)
+		if code != 200 {
+			t.Fatalf("注册 %s 失败: %d", n, code)
+		}
+		tok[n], node[n] = tk, self
+	}
+	srv.mu.Lock()
+	for _, n := range []string{"a", "b", "c"} { // d 离线
+		srv.online[node[n].NodeKey] = true
+	}
+	srv.mu.Unlock()
+	peer := func(n string, direct bool) protocol.PeerStatus {
+		return protocol.PeerStatus{NodeKey: node[n].NodeKey, Direct: direct}
+	}
+	// a 认为与 b 经中继、b 认为与 a 直连 → 直连；b–c 经中继；a–d 因 d 离线不计入
+	report(t, ts.URL, tok["a"], protocol.ReportRequest{Peers: []protocol.PeerStatus{peer("b", false), peer("d", true)}})
+	report(t, ts.URL, tok["b"], protocol.ReportRequest{Peers: []protocol.PeerStatus{peer("a", true), peer("c", false)}})
+
+	a := newAdminClient(t, ts.URL)
+	if code, _ := a.do("POST", "/admin/api/login", map[string]string{"user": "boss", "password": "bosspass"}, true); code != 200 {
+		t.Fatalf("登录失败: %d", code)
+	}
+	_, ov := a.do("GET", "/admin/api/overview", nil, true)
+	if ov["online"] != 3.0 || ov["direct_links"] != 1.0 || ov["relay_links"] != 1.0 {
+		t.Fatalf("设备对统计异常: online=%v direct=%v relay=%v", ov["online"], ov["direct_links"], ov["relay_links"])
+	}
+}

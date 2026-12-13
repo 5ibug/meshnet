@@ -62,18 +62,42 @@
     </div>
     <div class="metrics" id="metrics"></div>
     <div class="overview">
-      <figure class="panel topo">
-        <figcaption>
-          <h2>网络拓扑</h2>
-          <ul class="legend">
-            <li><svg width="28" height="8" aria-hidden="true"><line x1="0" y1="4" x2="28" y2="4" class="l-direct"/></svg>直连</li>
-            <li><svg width="28" height="8" aria-hidden="true"><line x1="0" y1="4" x2="28" y2="4" class="l-relay"/></svg>经中继</li>
-            <li><svg width="10" height="10" aria-hidden="true"><circle cx="5" cy="5" r="4" class="n-off"/></svg>离线</li>
-          </ul>
-        </figcaption>
-        <svg id="topo" viewBox="0 0 640 440" role="img" aria-label="设备连接拓扑图"></svg>
-        <p class="topo-empty" id="topo-empty" hidden>还没有设备。<a href="/#download">安装客户端</a>并登录后，设备会出现在这里。</p>
-      </figure>
+      <div class="main-col">
+        <div class="panel quality">
+          <div class="panel-head">
+            <h2>连接质量</h2>
+            <p class="panel-sub">点击账号查看设备间的连接。</p>
+          </div>
+          <div id="quality-table">
+            <table>
+              <thead><tr><th>账号</th><th class="num">在线设备</th><th class="num">直连</th><th class="num">经中继</th><th class="num">直连率</th><th class="num">中继流量</th></tr></thead>
+              <tbody id="quality-rows"></tbody>
+            </table>
+          </div>
+          <p class="empty" id="quality-empty" hidden>还没有设备。<a href="/#download">安装客户端</a>并登录后，设备会出现在这里。</p>
+        </div>
+
+        <figure class="panel topo" id="acct-topo" hidden>
+          <figcaption>
+            <div class="topo-title"><svg class="icon" aria-hidden="true"><use href="/assets/icons.svg#network"/></svg><h2 id="acct-topo-title">网络拓扑</h2></div>
+            <ul class="legend">
+              <li><svg width="22" height="8" aria-hidden="true"><line x1="0" y1="4" x2="22" y2="4" class="l-direct"/></svg>直连<b class="count-direct"></b></li>
+              <li><svg width="22" height="8" aria-hidden="true"><line x1="0" y1="4" x2="22" y2="4" class="l-relay"/></svg>经中继<b class="count-relay"></b></li>
+              <li><svg width="10" height="10" aria-hidden="true"><circle cx="5" cy="5" r="4" class="n-off"/></svg>离线<b class="count-offline"></b></li>
+            </ul>
+            <button class="btn" type="button" id="close-topo">收起</button>
+          </figcaption>
+          <div class="topo-body">
+            <div class="topo-map">
+              <svg class="topo-graph" id="topo" role="img" aria-label="该账号的设备连接拓扑图"></svg>
+            </div>
+            <div class="topo-details">
+              <h3>连接明细</h3>
+              <ul class="link-list" id="link-list" aria-label="设备之间的连接"></ul>
+            </div>
+          </div>
+        </figure>
+      </div>
 
       <aside class="side">
         <div class="panel">

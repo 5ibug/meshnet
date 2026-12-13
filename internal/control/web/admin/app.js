@@ -41,9 +41,12 @@ async function act(fn, okMsg) {
 // ---------- 登录 ----------
 
 let me = null;
+let topoUser = null;    // 概览里正在查看拓扑的账号
+let lastTopology = [];
 
 function showLogin() {
   me = null;
+  topoUser = null;
   resetDevices();
   stopPolling();
   $("#app-view").hidden = true;
@@ -158,118 +161,73 @@ function renderOverview(o) {
         h("span", null, e.text, e.user ? h("span", { class: "cell-sub" }, "账号 " + e.user) : null))));
   }
 
-  drawTopology(o.topology);
+  renderQuality(o.topology);
 }
 
-function drawTopology(devs) {
-  const svg = $("#topo");
-  $("#topo-empty").hidden = devs.length > 0;
-  svg.classList.toggle("empty-graph", !devs.length);
-  svg.replaceChildren();
-  if (!devs.length) return;
+// ---------- 连接质量（按账号） ----------
+// 不同账号的设备互不相通，所以按账号统计；点账号名查看该账号的拓扑图。
 
-  const W = 640, H = 440, cx = W / 2, cy = H / 2 + 4;
-  const R = Math.min(165, 70 + devs.length * 14);
 
-  // 按账号分组排列在圆周上，组之间空出一格
-  const groups = [];
+function renderQuality(devs) {
+  lastTopology = devs;
+  const groups = new Map();
   for (const d of devs) {
-    const g = groups[groups.length - 1];
-    if (g && g.user === d.user) g.items.push(d);
-    else groups.push({ user: d.user, items: [d] });
+    if (!groups.has(d.user)) groups.set(d.user, []);
+    groups.get(d.user).push(d);
   }
-  const gap = groups.length > 1 ? 1 : 0;
-  const slots = devs.length + gap * groups.length;
-  const pos = new Map();
-  let slot = 0;
-  for (const g of groups) {
-    g.start = slot;
-    for (const d of g.items) {
-      const a = -Math.PI / 2 + (slot / slots) * Math.PI * 2;
-      pos.set(d.id, { x: cx + R * Math.cos(a), y: cy + R * Math.sin(a), a });
-      slot++;
-    }
-    g.end = slot - 1;
-    slot += gap;
-  }
+  const rows = [...groups].map(([user, list]) => {
+    const links = linkPairs(list);
+    const direct = links.filter((l) => l.direct).length;
+    return {
+      user, list, links, direct, relayed: links.length - direct,
+      online: list.filter((d) => d.online).length,
+      bytes: list.reduce((n, d) => n + d.relay_sent, 0),
+    };
+  });
+  // 有经中继连接的账号排在前面，方便排查
+  rows.sort((a, b) => (b.relayed - a.relayed) || (b.bytes - a.bytes) || a.user.localeCompare(b.user));
 
-  const linesG = s("g");
-  const nodesG = s("g");
-  const labelsG = s("g");
+  $("#quality-empty").hidden = rows.length > 0;
+  $("#quality-table").hidden = rows.length === 0;
+  replaceRows($("#quality-rows"), rows.map((r) => {
+    const total = r.direct + r.relayed;
+    const rate = h("span", { class: "direct-rate" },
+      total ? h("progress", { max: total, value: r.direct, "aria-hidden": "true" }) : null,
+      total ? Math.round((r.direct / total) * 100) + "%" : "—");
+    return h("tr", { class: r.user === topoUser ? "selected" : null },
+      h("td", null, h("button", {
+        class: "btn-text account-toggle", "aria-pressed": r.user === topoUser ? "true" : "false",
+        onclick: () => showAccountTopology(r.user === topoUser ? null : r.user),
+      }, h("span", null, r.user))),
+      h("td", { class: "num" }, r.online, h("span", { class: "device-total" }, " / " + r.list.length)),
+      h("td", { class: "num" }, r.direct),
+      h("td", { class: "num" + (r.relayed ? " warn" : "") }, h("span", null, r.relayed)),
+      h("td", { class: "num" }, rate),
+      h("td", { class: "num" }, fmtBytes(r.bytes)));
+  }));
 
-  // 互相直连的设备之间画实线（双方任一方报告直连即画）
-  const drawn = new Set();
-  for (const d of devs) {
-    if (!d.online) continue;
-    for (const p of d.peers) {
-      if (!p.direct || !pos.has(p.id)) continue;
-      const k = [d.id, p.id].sort().join("|");
-      if (drawn.has(k)) continue;
-      drawn.add(k);
-      const a = pos.get(d.id), b = pos.get(p.id);
-      linesG.append(s("line", { x1: a.x, y1: a.y, x2: b.x, y2: b.y, class: "link-direct" },
-        s("title", null, `${d.name} ⇄ ${p.name} 直连${p.latency_ms ? "，" + Math.round(p.latency_ms) + " ms" : ""}`)));
-    }
-  }
-  // 在线、且至少有一个对端经中继（或还没有对端）的设备，画虚线连到中继
-  for (const d of devs) {
-    if (!d.online) continue;
-    const viaRelay = d.peers.length === 0 || d.peers.some((p) => !p.direct);
-    if (!viaRelay) continue;
-    const a = pos.get(d.id);
-    linesG.append(s("line", { x1: cx, y1: cy, x2: a.x, y2: a.y, class: "link-relay" }));
-  }
-
-  // 中继节点
-  nodesG.append(
-    s("rect", { x: cx - 19, y: cy - 19, width: 38, height: 38, rx: 10, class: "n-relay" }),
-    s("use", { href: "/assets/icons.svg#relays", x: cx - 11, y: cy - 11, width: 22, height: 22, class: "hub-icon" }),
-    s("text", { x: cx, y: cy + 39, "text-anchor": "middle", class: "hub-label" }, "中继服务器"));
-
-  // 按中英文字符宽度截断标签，完整名称仍可在提示中查看。
-  const shortName = (name, width) => {
-    let used = 0;
-    let prefix = "";
-    for (const ch of name) {
-      used += ch.charCodeAt(0) > 255 ? 2 : 1;
-      if (used > width) return prefix + "…";
-      prefix += ch;
-    }
-    return name;
-  };
-  // 设备节点与标签
-  for (const d of devs) {
-    const p = pos.get(d.id);
-    const tip = [`${d.name}（${osName(d.os)}）`, `账号 ${d.user}`, `虚拟 IP ${d.ip}`,
-      d.online ? "在线" : "离线，最后在线 " + fmtAgo(d.last_seen)];
-    if (d.nat) tip.push("NAT " + natName(d.nat) + (d.ipv6 ? "，IPv6 可用" : ""));
-    if (d.endpoints.length) tip.push("候选地址 " + d.endpoints.join(", "));
-    nodesG.append(s("circle", { cx: p.x, cy: p.y, r: 7, class: d.online ? "n-on" : "n-off" },
-      s("title", null, tip.join("\n"))));
-
-    const cos = Math.cos(p.a), sin = Math.sin(p.a);
-    let anchor = "middle", lx = p.x + cos * 16, ly = p.y + sin * 16;
-    if (cos > 0.35) anchor = "start";
-    else if (cos < -0.35) anchor = "end";
-    else ly += sin > 0 ? 10 : -18;
-    labelsG.append(
-      s("text", { x: lx, y: ly, "text-anchor": anchor, class: "label" + (d.online ? "" : " off") }, shortName(d.name, 12), s("title", null, d.name)),
-      s("text", { x: lx, y: ly + 15, "text-anchor": anchor, class: "sub" }, d.ip));
-  }
-
-  // 多个账号时，在圆内侧标出每组的账号名
-  if (groups.length > 1) {
-    for (const g of groups) {
-      const mid = -Math.PI / 2 + (((g.start + g.end) / 2) / slots) * Math.PI * 2;
-      const r = R * 0.5;
-      labelsG.append(s("text", {
-        x: cx + r * Math.cos(mid), y: cy + r * Math.sin(mid) + 4, "text-anchor": "middle", class: "account",
-      }, shortName(g.user, 12), s("title", null, g.user)));
-    }
-  }
-
-  svg.append(linesG, nodesG, labelsG);
+  if (topoUser && !groups.has(topoUser)) topoUser = null;
+  drawAccountTopology();
 }
+
+function showAccountTopology(user) {
+  topoUser = user;
+  renderQuality(lastTopology);
+  if (user) $("#acct-topo").scrollIntoView({ behavior: "smooth", block: "nearest" });
+}
+
+function drawAccountTopology() {
+  const panel = $("#acct-topo");
+  panel.hidden = !topoUser;
+  if (!topoUser) return;
+  const devs = lastTopology.filter((d) => d.user === topoUser);
+  const links = linkPairs(devs);
+  $("#acct-topo-title").textContent = `${topoUser} 的网络拓扑`;
+  drawTopology($("#topo"), devs, links);
+  renderLinkList($("#link-list"), devs, links);
+}
+
+$("#close-topo").addEventListener("click", () => showAccountTopology(null));
 
 // ---------- 设备 ----------
 
