@@ -235,7 +235,22 @@ func uninstallService() error {
 		return err
 	}
 	exec.Command("netsh", "advfirewall", "firewall", "delete", "rule", "name=MeshNet Service P2P").Run()
+	removeInstalledFiles()
 	return nil
+}
+
+// removeInstalledFiles 删除 installService 复制到 Program Files\MeshNet 的程序文件（本程序就在那里运行时保留）。
+func removeInstalledFiles() {
+	dir := installDir()
+	if exe, err := os.Executable(); err == nil && samePath(filepath.Dir(exe), dir) {
+		return
+	}
+	for _, name := range []string{"meshnet.exe", "wintun.dll", "meshnet.exe.old", "wintun.dll.old", "meshnet.exe.new"} {
+		os.Remove(filepath.Join(dir, name))
+	}
+	if os.Remove(dir) == nil {
+		fmt.Printf("已删除 %s\n", dir)
+	}
 }
 
 func samePath(a, b string) bool {

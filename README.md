@@ -32,19 +32,20 @@
 |---|---|
 | `MeshNet-macos.dmg` | macOS 安装镜像：打开后把 `MeshNet.app` 拖到“应用程序”（Intel 与 Apple 芯片通用，内含命令行 `meshnet`） |
 | `MeshNet-macos.zip` | 同一个 `MeshNet.app` 的压缩包，供客户端自动更新使用 |
-| `meshnet-windows-amd64.zip` / `-arm64.zip` | Windows 桌面客户端 `meshnet-gui.exe`、命令行 `meshnet.exe`、`wintun.dll` |
+| `MeshNet-Setup-windows-amd64.exe` / `-arm64.exe` | Windows 安装程序：安装到当前用户的 `%LOCALAPPDATA%\Programs\MeshNet`，创建桌面和开始菜单快捷方式（打开桌面客户端），安装后台服务，可在“应用和功能”里卸载 |
+| `meshnet-windows-amd64.zip` / `-arm64.zip` | Windows 免安装版：桌面客户端 `meshnet-gui.exe`、命令行 `meshnet.exe`、`wintun.dll`（客户端自动更新也用它） |
 | `meshnet-linux-amd64.tar.gz` / `-arm64.tar.gz` | Linux 命令行（含终端界面） |
 | `meshnet-server.tar.gz` | 服务端 `meshcontrol`（Linux amd64 / arm64）和一键安装脚本 |
 
-macOS 版没有经过 Apple 公证，第一次打开（以及手动安装每个新版本后第一次打开）时系统会拦截：到“系统设置 → 隐私与安全性”点“仍要打开”。用客户端内的“立即安装”更新不会被拦截。Windows 桌面客户端需要 WebView2 运行时（Windows 10 / 11 一般已自带）。
+macOS 版没有经过 Apple 公证，第一次打开（以及手动安装每个新版本后第一次打开）时系统会拦截：到“系统设置 → 隐私与安全性”点“仍要打开”。用客户端内的“立即安装”更新不会被拦截。Windows 安装程序同样没有代码签名，下载后运行时 SmartScreen 可能提示“已保护你的电脑”，点“更多信息 → 仍要运行”。Windows 桌面客户端需要 WebView2 运行时（Windows 10 / 11 一般已自带）。
 
 ## 使用
 
 ### 桌面客户端
 
-1. macOS 打开 `MeshNet-macos.dmg`，把 MeshNet 拖到右边的“应用程序”后打开；Windows 解压后双击 `meshnet-gui.exe`。
-   手动安装新版本时，先在菜单栏退出 MeshNet，再拖进去选择“替换”。新版本打开后发现后台服务还是旧版本，会自动更新后台服务（输入一次管理员密码）。
-2. 第一次打开时点“安装并启动后台服务”，输入管理员密码（Windows 为 UAC 确认）。后台服务负责创建虚拟网卡，开机自动启动。
+1. macOS 打开 `MeshNet-macos.dmg`，把 MeshNet 拖到右边的“应用程序”后打开；Windows 运行 `MeshNet-Setup-windows-amd64.exe`，安装完成后会自动打开，之后用桌面上的 MeshNet 快捷方式（也可以用免安装的压缩包，解压后双击 `meshnet-gui.exe`）。
+   macOS 手动安装新版本时，先在菜单栏退出 MeshNet，再拖进去选择“替换”。新版本打开后发现后台服务还是旧版本，会自动更新后台服务（输入一次管理员密码）。Windows 直接运行新版本的安装程序：它会关闭正在运行的 MeshNet、替换旧版本并更新后台服务；以前用压缩包解压在别处的旧版本，安装后可以删掉那个文件夹（“登录系统时启动”会自动改到新位置）。
+2. 第一次打开时点“安装并启动后台服务”，输入管理员密码（Windows 为 UAC 确认；用 Windows 安装程序安装时已经装好）。后台服务负责创建虚拟网卡，开机自动启动。
 3. 点“在浏览器中登录”，在网页上登录账号、核对授权码后批准本设备。
 
 之后程序常驻菜单栏 / 托盘：图标显示是否已连接，菜单里可以连接、断开、查看设备并复制 IP。关闭窗口只是隐藏，退出窗口程序不影响后台服务。
@@ -174,7 +175,7 @@ sudo MESH_ADMIN=你的用户名 bash install-server.sh --cdn mesh.example.com 80
 
    自动安装要求安装包是 `build.sh` 打出的 `.zip` / `.tar.gz`，并带有 SHA-256：上传的文件自动计算，使用外部下载链接时需要同时填写 SHA-256。后台服务替换程序后退出，由 systemd / launchd / Windows 服务管理器重新启动；桌面客户端替换自身后重新打开。
 
-公开接口：`GET /api/release/latest?platform=darwin-arm64`（检查更新）、`GET /api/releases`（版本列表）、`GET /download/latest/<平台>`（跳转到最新安装包；平台为 `darwin-dmg`、`darwin`、`windows-amd64`、`windows-arm64`、`linux-amd64`、`linux-arm64`）。
+公开接口：`GET /api/release/latest?platform=darwin-arm64`（检查更新）、`GET /api/releases`（版本列表）、`GET /download/latest/<平台>`（跳转到最新安装包；平台为 `darwin-dmg`、`darwin`、`windows-amd64-setup`、`windows-arm64-setup`、`windows-amd64`、`windows-arm64`、`linux-amd64`、`linux-arm64`；`darwin-dmg` 和 `windows-*-setup` 只用于网页下载，客户端检查更新时拿到的是压缩包）。
 
 ## 从源码编译
 

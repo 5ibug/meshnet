@@ -185,3 +185,14 @@ func TestInstallBinary(t *testing.T) {
 		t.Errorf("临时文件没有清理：%v", left)
 	}
 }
+
+func TestSameContent(t *testing.T) {
+	dir := t.TempDir()
+	a, b, c := filepath.Join(dir, "a"), filepath.Join(dir, "b"), filepath.Join(dir, "c")
+	os.WriteFile(a, []byte("wintun"), 0o644)
+	os.WriteFile(b, []byte("wintun"), 0o644)
+	os.WriteFile(c, []byte("wintuN"), 0o644)
+	if !SameContent(a, b) || SameContent(a, c) || SameContent(a, filepath.Join(dir, "missing")) {
+		t.Fatal("SameContent 结果不对")
+	}
+}

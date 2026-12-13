@@ -84,6 +84,9 @@ func TestReleases(t *testing.T) {
 	if code, _ := a.do("PUT", "/admin/api/releases/0.2.0/files/windows-amd64", map[string]any{"url": "https://cdn.example.com/meshnet-windows-amd64.zip"}, true); code != 200 {
 		t.Fatalf("登记外部地址失败 %d", code)
 	}
+	if code := upload("0.2.0", "windows-amd64-setup", "MeshNet-Setup-windows-amd64.exe", "setup-bits", true); code != 200 {
+		t.Fatalf("上传 Windows 安装程序失败 %d", code)
+	}
 
 	// 草稿不对外：下载 404、检查更新无结果
 	if res, _ := http.Get(ts.URL + "/download/0.2.0/MeshNet-macos.zip"); res.StatusCode != 404 {
@@ -109,6 +112,26 @@ func TestReleases(t *testing.T) {
 		res.Body.Close()
 		if li.FileName != "MeshNet-macos.zip" {
 			t.Fatalf("%s 的更新包 = %q，应为 zip", p, li.FileName)
+		}
+	}
+	// Windows 客户端同理：检查更新拿到 zip，网页下载用安装程序
+	if res, err := http.Get(ts.URL + "/api/release/latest?platform=windows-amd64"); err != nil {
+		t.Fatal(err)
+	} else {
+		var li update.Info
+		json.NewDecoder(res.Body).Decode(&li)
+		res.Body.Close()
+		if li.URL != "https://cdn.example.com/meshnet-windows-amd64.zip" {
+			t.Fatalf("Windows 的更新包 = %q，应为 zip", li.URL)
+		}
+	}
+	if res, err := http.Get(ts.URL + "/download/latest/windows-amd64-setup"); err != nil {
+		t.Fatal(err)
+	} else {
+		b, _ := io.ReadAll(res.Body)
+		res.Body.Close()
+		if res.StatusCode != 200 || string(b) != "setup-bits" {
+			t.Fatalf("安装程序下载不对: %d %q", res.StatusCode, b)
 		}
 	}
 	res, err := http.Get(ts.URL + "/download/latest/darwin-dmg")
@@ -170,7 +193,7 @@ func TestReleases(t *testing.T) {
 	srv2.mu.Lock()
 	rel := srv2.latestLocked()
 	srv2.mu.Unlock()
-	if rel == nil || rel.Version != "0.2.0" || len(rel.Files) != 3 {
+	if rel == nil || rel.Version != "0.2.0" || len(rel.Files) != 4 {
 		t.Fatalf("重启后版本记录丢失: %+v", rel)
 	}
 

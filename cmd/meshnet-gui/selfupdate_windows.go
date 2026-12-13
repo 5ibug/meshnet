@@ -7,8 +7,10 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strconv"
+	"strings"
 
 	"golang.org/x/sys/windows"
+	"golang.org/x/sys/windows/registry"
 
 	"github.com/5ibug/meshnet/internal/update"
 )
@@ -49,17 +51,23 @@ func selfUpdate(ctx context.Context, server string, info *update.Info) (func(sho
 	if err != nil {
 		return nil, err
 	}
-	// 窗口程序最后替换：前面失败时旧版本仍然完整可用
+	// 只替换内容有变化的文件（如 wintun.dll 通常不变）；窗口程序最后替换，前面失败时旧版本仍然完整可用
 	for _, e := range entries {
 		if e.Type().IsRegular() && e.Name() != "meshnet-gui.exe" {
-			if err := update.ReplaceFile(filepath.Join(src, e.Name()), filepath.Join(dir, e.Name())); err != nil {
+			from, to := filepath.Join(src, e.Name()), filepath.Join(dir, e.Name())
+			if update.SameContent(from, to) {
+				continue
+			}
+			if err := update.ReplaceFile(from, to); err != nil {
 				return nil, fmt.Errorf("替换 %s：%w", e.Name(), err)
 			}
 		}
 	}
 	target := filepath.Join(dir, "meshnet-gui.exe")
-	if err := update.ReplaceFile(gui, target); err != nil {
-		return nil, fmt.Errorf("替换 meshnet-gui.exe：%w", err)
+	if !update.SameContent(gui, target) {
+		if err := update.ReplaceFile(gui, target); err != nil {
+			return nil, fmt.Errorf("替换 meshnet-gui.exe：%w", err)
+		}
 	}
 	return func(show bool) error {
 		args := []string{"--wait-pid", strconv.Itoa(os.Getpid())}
@@ -80,14 +88,34 @@ func waitPID(pid int) {
 	windows.WaitForSingleObject(h, 15000)
 }
 
-// cleanupOld 删除上次更新时改名留下的旧文件。
+// cleanupOld 删除上次更新时改名留下的旧文件，并更新“应用和功能”里登记的版本号。
 func cleanupOld() {
 	exe, err := os.Executable()
 	if err != nil {
 		return
 	}
 	dir := filepath.Dir(exe)
-	for _, name := range []string{"meshnet-gui.exe", "meshnet.exe", "meshprobe.exe", "wintun.dll", "MeshNet.bat"} {
+	for _, name := range []string{"meshnet-gui.exe", "meshnet.exe", "meshprobe.exe", "wintun.dll", "MeshNet.bat", "uninstall.exe"} {
 		os.Remove(filepath.Join(dir, name+".old"))
+	}
+	syncInstalledVersion(dir)
+}
+
+// syncInstalledVersion 用安装程序安装、之后又在窗口程序里自动更新时，把登记的版本号改成当前版本。
+func syncInstalledVersion(dir string) {
+	if !update.Valid(version) {
+		return
+	}
+	k, err := registry.OpenKey(registry.CURRENT_USER, `Software\Microsoft\Windows\CurrentVersion\Uninstall\MeshNet`, registry.QUERY_VALUE|registry.SET_VALUE)
+	if err != nil {
+		return
+	}
+	defer k.Close()
+	loc, _, err := k.GetStringValue("InstallLocation")
+	if err != nil || !strings.EqualFold(filepath.Clean(loc), filepath.Clean(dir)) {
+		return
+	}
+	if v, _, _ := k.GetStringValue("DisplayVersion"); v != version {
+		k.SetStringValue("DisplayVersion", version)
 	}
 }

@@ -60,12 +60,16 @@ async function detectPlatform() {
       arch = "arm64";
     }
   } catch { /* 默认 x64 */ }
+  // Windows 优先给安装程序，旧版本只有压缩包
+  if (os === "windows") return [`${os}-${arch}-setup`, `${os}-${arch}`, `${os}-amd64-setup`, `${os}-amd64`];
   return [`${os}-${arch}`, `${os}-amd64`];
 }
 
 const SHORT = {
   "darwin-dmg": "macOS",
   "darwin": "macOS",
+  "windows-amd64-setup": "Windows",
+  "windows-arm64-setup": "Windows ARM",
   "windows-amd64": "Windows",
   "windows-arm64": "Windows ARM",
   "linux-amd64": "Linux",

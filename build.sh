@@ -9,7 +9,8 @@
 #   dist/MeshNet-macos.dmg                   macOS 安装镜像：打开后把 MeshNet.app 拖进“应用程序”（网页下载用）
 #   dist/MeshNet-macos.zip                   macOS 桌面客户端 MeshNet.app 的压缩包（客户端自动更新用）
 #   dist/macos/meshnet, meshprobe            macOS 命令行（Intel + Apple 芯片通用）
-#   dist/meshnet-windows-{amd64,arm64}.zip   Windows：meshnet-gui.exe 桌面程序 + meshnet.exe + wintun.dll + MeshNet.bat
+#   dist/MeshNet-Setup-windows-{amd64,arm64}.exe  Windows 安装程序：安装到当前用户、创建桌面快捷方式、安装后台服务（网页下载用）
+#   dist/meshnet-windows-{amd64,arm64}.zip   Windows 免安装压缩包：meshnet-gui.exe + meshnet.exe + wintun.dll + MeshNet.bat（客户端自动更新用）
 #   dist/meshnet-linux-{amd64,arm64}.tar.gz  Linux 命令行（含终端界面 meshnet tui）
 #
 # 版本号来自 VERSION 文件（语义化版本，如 0.4.0），也可以用环境变量 MESHNET_VERSION 覆盖。
@@ -134,9 +135,16 @@ if want windows; then
     unzip -p "$WINTUN_ZIP" "wintun/bin/$arch/wintun.dll" > "$d/wintun.dll"
     cp deploy/windows/MeshNet.bat "$d/"
     (cd dist && rm -f meshnet-windows-$arch.zip && zip -qr meshnet-windows-$arch.zip meshnet-windows-$arch)
+    # 安装程序 = 本体 + 压缩包 + 结尾标记（20 位十进制的压缩包长度 + MESHNET-SETUP-V1），见 cmd/meshnet-setup
+    mkdir -p dist/.tmp
+    GOOS=windows GOARCH=$arch CGO_ENABLED=0 go build -trimpath \
+      -ldflags "-s -w -H windowsgui -X main.version=$VERSION" -o dist/.tmp/meshnet-setup-$arch.exe ./cmd/meshnet-setup
+    setup=dist/MeshNet-Setup-windows-$arch.exe
+    cat dist/.tmp/meshnet-setup-$arch.exe dist/meshnet-windows-$arch.zip > "$setup"
+    printf '%020d%s' "$(wc -c < dist/meshnet-windows-$arch.zip | tr -d ' ')" MESHNET-SETUP-V1 >> "$setup"
   done
 fi
 
 rm -rf dist/.tmp
 echo "==> 完成（版本 ${VERSION}）"
-ls -lh dist/*.tar.gz dist/*.zip dist/*.dmg 2>/dev/null || true
+ls -lh dist/*.tar.gz dist/*.zip dist/*.dmg dist/*.exe 2>/dev/null || true

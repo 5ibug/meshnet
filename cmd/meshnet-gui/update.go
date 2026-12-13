@@ -257,10 +257,17 @@ func (u *updater) download() error {
 	if link == "" {
 		link = info.PageURL
 	}
-	if runtime.GOOS == "darwin" {
-		// 手动安装用拖拽安装镜像（自动更新用的是 zip）；服务器没有镜像时仍下载 zip
-		if dmg := u.server() + "/download/latest/darwin-dmg"; downloadExists(dmg) {
-			link = dmg
+	// 手动安装用 macOS 的拖拽安装镜像、Windows 的安装程序（自动更新用的是压缩包）；服务器上没有时仍下载压缩包
+	var manual string
+	switch runtime.GOOS {
+	case "darwin":
+		manual = "darwin-dmg"
+	case "windows":
+		manual = "windows-" + runtime.GOARCH + "-setup"
+	}
+	if manual != "" {
+		if l := u.server() + "/download/latest/" + manual; downloadExists(l) {
+			link = l
 		}
 	}
 	return u.g.app.Browser.OpenURL(link)

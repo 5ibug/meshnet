@@ -5,8 +5,10 @@
 //
 //	go run deploy/windows/winres/gen.go
 //
-// 输出 cmd/meshnet-gui 和 cmd/meshnet 下的 rsrc_windows_{amd64,arm64}.syso。
+// 输出 cmd/meshnet-gui、cmd/meshnet 和 cmd/meshnet-setup 下的 rsrc_windows_{amd64,arm64}.syso。
 // 只用标准库：写一个只含 .rsrc 节的 COFF 目标文件（RT_ICON + RT_GROUP_ICON，图标数据是 PNG，Vista 起支持）。
+// 安装程序另带清单（RT_MANIFEST）：声明以普通权限运行，否则 Windows 看到文件名里的 Setup
+// 会自动要求管理员权限，安装到管理员账号的目录里。
 package main
 
 import (
@@ -24,6 +26,7 @@ var sizes = []int{256, 64, 48, 40, 32, 24, 20, 16}
 const (
 	rtIcon      = 3
 	rtGroupIcon = 14
+	rtManifest  = 24
 	langEnUS    = 0x0409
 )
 
@@ -49,12 +52,19 @@ func main() {
 		}
 		icons = append(icons, b)
 	}
-	data, relocs := resources(icons)
-	for arch, m := range machines {
-		obj := coff(m.machine, m.reloc, data, relocs)
-		for _, cmd := range []string{"meshnet-gui", "meshnet"} {
+	manifest, err := os.ReadFile(filepath.Join(dir, "setup.manifest"))
+	if err != nil {
+		log.Fatal(err)
+	}
+	for _, cmd := range []string{"meshnet-gui", "meshnet", "meshnet-setup"} {
+		var m []byte
+		if cmd == "meshnet-setup" {
+			m = manifest
+		}
+		data, relocs := resources(icons, m)
+		for arch, mc := range machines {
 			out := filepath.Join("cmd", cmd, "rsrc_windows_"+arch+".syso")
-			if err := os.WriteFile(out, obj, 0o644); err != nil {
+			if err := os.WriteFile(out, coff(mc.machine, mc.reloc, data, relocs), 0o644); err != nil {
 				log.Fatal(err)
 			}
 			fmt.Println("已生成", out)
@@ -66,7 +76,7 @@ func main() {
 //
 // 布局：类型目录 → 名称目录 → 语言目录 → 数据项，最后是各项数据。目录中的偏移相对 .rsrc 节开头；
 // 数据项里的是 RVA，由链接器按重定位填写。
-func resources(icons [][]byte) ([]byte, []uint32) {
+func resources(icons [][]byte, manifest []byte) ([]byte, []uint32) {
 	type leaf struct {
 		typ, id uint16
 		data    []byte
@@ -93,6 +103,10 @@ func resources(icons [][]byte) ([]byte, []uint32) {
 
 	// 按类型分组（类型 ID 升序：RT_ICON=3 在前）
 	types := []uint16{rtIcon, rtGroupIcon}
+	if manifest != nil {
+		leaves = append(leaves, leaf{rtManifest, 1, manifest}) // CREATEPROCESS_MANIFEST_RESOURCE_ID
+		types = append(types, rtManifest)
+	}
 	byType := map[uint16][]int{}
 	for i, l := range leaves {
 		byType[l.typ] = append(byType[l.typ], i)

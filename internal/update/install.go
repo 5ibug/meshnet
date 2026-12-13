@@ -365,7 +365,7 @@ func InstallBinary(ctx context.Context, server string, info *Info, work, exe str
 	}
 	for _, extra := range extras {
 		src, dst := filepath.Join(filepath.Dir(bin), extra), filepath.Join(filepath.Dir(exe), extra)
-		if !exists(src) || !exists(dst) || sameContent(src, dst) {
+		if !exists(src) || !exists(dst) || SameContent(src, dst) {
 			continue
 		}
 		if err := ReplaceFile(src, dst); err != nil {
@@ -383,7 +383,14 @@ func exists(p string) bool {
 	return err == nil
 }
 
-func sameContent(a, b string) bool {
+// SameContent 判断两个文件内容是否相同（任一读不到时返回 false）。
+// 更新时内容没变的文件不必替换：少动正在使用的文件，也不会留下多余的 .old。
+func SameContent(a, b string) bool {
+	if fa, err := os.Stat(a); err != nil {
+		return false
+	} else if fb, err := os.Stat(b); err != nil || fa.Size() != fb.Size() {
+		return false
+	}
 	ha, ea := fileHash(a)
 	hb, eb := fileHash(b)
 	return ea == nil && eb == nil && ha == hb

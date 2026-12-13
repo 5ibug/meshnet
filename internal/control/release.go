@@ -25,11 +25,14 @@ import (
 // platforms 是支持的安装包平台（顺序即首页、后台的展示顺序）。
 // darwin-dmg 是 macOS 的拖拽安装镜像，只用于网页下载：客户端检查更新时按 darwin-arm64 等平台
 // 请求，fileFor 会回落到 darwin 的 zip（应用内自动更新、后台服务自更新都解压 zip）。
+// windows-*-setup 同理是 Windows 安装程序，只用于网页下载；自动更新用同架构的 zip。
 var platforms = []struct{ ID, Name string }{
 	{"darwin-dmg", "macOS 安装镜像（Intel 与 Apple 芯片通用）"},
 	{"darwin", "macOS 压缩包（Intel 与 Apple 芯片通用，客户端自动更新用）"},
-	{"windows-amd64", "Windows x64"},
-	{"windows-arm64", "Windows ARM64"},
+	{"windows-amd64-setup", "Windows x64 安装程序"},
+	{"windows-arm64-setup", "Windows ARM64 安装程序"},
+	{"windows-amd64", "Windows x64 压缩包（免安装，客户端自动更新用）"},
+	{"windows-arm64", "Windows ARM64 压缩包（免安装，客户端自动更新用）"},
 	{"linux-amd64", "Linux x86_64"},
 	{"linux-arm64", "Linux ARM64"},
 }

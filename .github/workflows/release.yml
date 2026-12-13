@@ -49,6 +49,7 @@ jobs:
             dist/meshnet-server.tar.gz
             dist/meshnet-linux-*.tar.gz
             dist/meshnet-windows-*.zip
+            dist/MeshNet-Setup-windows-*.exe
           if-no-files-found: error
 
   build-macos:

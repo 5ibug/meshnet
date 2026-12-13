@@ -1,0 +1,120 @@
+/* MeshNet 安装程序。颜色、按钮与桌面客户端一致。 */
+:root {
+  --bg: #E9EDF0;
+  --panel: #FFFFFF;
+  --ink: #1D2A33;
+  --ink-2: #33444F;
+  --muted: #5F6F7A;
+  --line: #CBD4DA;
+  --line-soft: #E1E7EB;
+  --direct: #1F7A5C;
+  --relay: #B7791F;
+  --off: #9AA6AE;
+  --danger: #B3261E;
+  --focus: #2F6FA8;
+  --font: "Microsoft YaHei UI", "Microsoft YaHei", -apple-system, BlinkMacSystemFont, "PingFang SC", "Segoe UI", "Noto Sans CJK SC", sans-serif;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #151C21;
+    --panel: #1E272E;
+    --ink: #E6EDF1;
+    --ink-2: #C5D0D7;
+    --muted: #8FA0AB;
+    --line: #33424C;
+    --line-soft: #2A363E;
+    --direct: #4CC38A;
+    --relay: #E3A33B;
+    --off: #5E6E78;
+    --danger: #F2766B;
+  }
+}
+
+* { box-sizing: border-box; }
+html, body { height: 100%; }
+body {
+  margin: 0;
+  display: grid;
+  grid-template-rows: auto 1fr auto;
+  background: var(--panel);
+  color: var(--ink);
+  font: 13px/1.6 var(--font);
+  user-select: none;
+  -webkit-user-select: none;
+  cursor: default;
+}
+[hidden] { display: none !important; }
+
+.bar {
+  display: flex; align-items: center; gap: 10px;
+  padding: 12px 22px;
+  background: #1D2A33; color: #fff;
+}
+.mark { width: 22px; height: 22px; }
+.l-direct { stroke: #4CC38A; stroke-width: 4; }
+.l-relay { stroke: #E3A33B; stroke-width: 2.5; stroke-dasharray: 6 5; }
+.n-on { fill: #fff; }
+.n-hub { fill: #1D2A33; stroke: #fff; stroke-width: 3; }
+.brand { font-weight: 700; font-size: 15px; }
+.bar-sub { color: #C9D3DA; font-size: 12px; }
+
+main { overflow: auto; padding: 22px 26px 8px; }
+h1 { margin: 0 0 6px; font-size: 19px; font-weight: 600; letter-spacing: .01em; }
+.lead { margin: 0 0 14px; color: var(--ink-2); }
+p { margin: 0; }
+
+/* 欢迎页：安装会做的事 */
+.plan { margin: 0 0 16px; padding: 0; list-style: none; border-top: 1px solid var(--line-soft); }
+.plan li { padding: 9px 0 9px 22px; border-bottom: 1px solid var(--line-soft); position: relative; color: var(--ink-2); }
+.plan li::before {
+  content: ""; position: absolute; left: 4px; top: 16px;
+  width: 7px; height: 7px; border-radius: 50%; background: var(--direct);
+}
+.plan small { display: block; color: var(--muted); font-size: 12px; overflow-wrap: anywhere; }
+
+.note { margin: 0 0 14px; padding: 9px 12px; border-radius: 4px; background: var(--bg); color: var(--ink-2); }
+.note.warn { background: color-mix(in srgb, var(--relay) 14%, transparent); color: var(--ink); }
+.note ul { margin: 6px 0 0; padding-left: 18px; }
+.paths li { overflow-wrap: anywhere; color: var(--ink); }
+
+.check { display: inline-flex; align-items: center; gap: 8px; color: var(--ink-2); }
+.check input { width: 15px; height: 15px; margin: 0; accent-color: #1D2A33; }
+@media (prefers-color-scheme: dark) { .check input { accent-color: #E6EDF1; } }
+
+/* 进度：一步一行，进行中的那步有转动的圆环 */
+.steps { margin: 10px 0 16px; padding: 0; list-style: none; }
+.steps li { display: flex; align-items: center; gap: 12px; padding: 8px 0; color: var(--muted); }
+.steps li::before {
+  content: ""; flex: none; width: 16px; height: 16px; border-radius: 50%;
+  box-shadow: inset 0 0 0 2px var(--line);
+}
+.steps li.active { color: var(--ink); font-weight: 600; }
+.steps li.active::before {
+  box-shadow: none; border: 2px solid var(--line); border-top-color: var(--direct);
+  animation: spin .8s linear infinite;
+}
+.steps li.ok { color: var(--ink-2); }
+.steps li.ok::before {
+  box-shadow: none;
+  background: var(--direct) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M4.2 8.3l2.4 2.4 5-5.2' fill='none' stroke='white' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E") center / 100% no-repeat;
+}
+.steps li.fail { color: var(--danger); }
+.steps li.fail::before { box-shadow: inset 0 0 0 2px var(--danger); }
+@keyframes spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .steps li.active::before { animation: none; border-top-color: var(--direct); } }
+
+.foot {
+  display: flex; align-items: center; justify-content: flex-end; gap: 10px;
+  padding: 12px 22px; border-top: 1px solid var(--line-soft); background: var(--bg);
+}
+.foot-msg { margin-right: auto; color: var(--danger); font-size: 12px; }
+.btn {
+  font: inherit; min-width: 84px; padding: 5px 16px; border-radius: 4px; cursor: pointer;
+  border: 1px solid var(--line); background: var(--panel); color: var(--ink);
+}
+.btn:hover { border-color: var(--muted); }
+.btn.primary { background: #1D2A33; border-color: #1D2A33; color: #fff; }
+.btn.primary.danger { background: var(--danger); border-color: var(--danger); }
+@media (prefers-color-scheme: dark) { .btn.primary { background: #E6EDF1; border-color: #E6EDF1; color: #1D2A33; } }
+.btn:disabled { opacity: .55; cursor: default; }
+:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
