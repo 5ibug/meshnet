@@ -321,6 +321,7 @@ func Run(ctx context.Context, o Options) error {
 	e := &engine{opts: &o, wg: wg, ms: ms, rc: rc, runCtx: ctx, dns: dns, sub: sub, tunName: tunName, reportNow: reportNow,
 		peers: map[key.Public]peerConf{}, osRoutes: map[netip.Prefix]bool{}}
 	e.status.st, e.status.version, e.status.started, e.status.dnsErr = st, o.Version, time.Now(), dnsErr
+	e.status.lastSync = time.Now() // 启动时刚取到网络地图
 	e.prefs.advertise, e.prefs.accept = st.AdvertiseRoutes, !st.NoAcceptRoutes
 	// 网络地图长轮询中重试应用失败的配置（见下方循环）
 	var retry applyRetry
@@ -377,6 +378,7 @@ func Run(ctx context.Context, o Options) error {
 		if errors.Is(err, ErrUnauthorized) {
 			return err
 		}
+		e.setSync(err)
 		if err != nil {
 			o.logf("同步网络信息失败: %v，5 秒后重试", err)
 			select {

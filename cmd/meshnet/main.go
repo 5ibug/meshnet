@@ -57,6 +57,9 @@ func usage() {
         终端界面：查看设备与连接方式，登录、连接、断开（不需要管理员权限）
   meshnet status [--json]
         查看同账号下的所有设备，以及到每台设备是直连还是经中继
+  meshnet doctor [--json]
+        网络诊断：逐项检查后台服务、登录、服务器、中继、MagicDNS、直连条件，给出处理建议。
+        输出不含令牌、密钥和公网 IP，可以直接发给管理员
   meshnet set [--advertise-routes 网段,...] [--accept-routes=true|false]
         子网路由：让本机为其他设备转发所在局域网（如 192.168.1.0/24），
         申请后需要在 <服务器地址>/user/ 批准；--advertise-routes= 留空表示不再转发。
@@ -100,6 +103,8 @@ func main() {
 		err = cmdUninstall(os.Args[2:])
 	case "status":
 		err = cmdStatus(ctx, os.Args[2:])
+	case "doctor":
+		err = cmdDoctor(ctx, os.Args[2:])
 	case "tui":
 		err = tui.Run(tui.Options{Local: &client.LocalClient{}, OpenBrowser: openBrowser, Version: version})
 	case "down":
@@ -529,6 +534,27 @@ func cmdUninstall(args []string) error {
 		return fmt.Errorf("移除系统服务失败: %w", err)
 	}
 	fmt.Println("已移除系统服务（登录状态保留，可以继续用 meshnet up 前台运行）。")
+	return nil
+}
+
+// cmdDoctor 运行网络诊断；有检查失败时退出码为 1，便于脚本判断。
+func cmdDoctor(ctx context.Context, args []string) error {
+	fs := flag.NewFlagSet("doctor", flag.ExitOnError)
+	asJSON := fs.Bool("json", false, "以 JSON 输出")
+	fs.Parse(args)
+	r := client.Diagnose(ctx, nil, nil)
+	if *asJSON {
+		enc := json.NewEncoder(os.Stdout)
+		enc.SetIndent("", "  ")
+		if err := enc.Encode(r); err != nil {
+			return err
+		}
+	} else {
+		fmt.Println(r.Text())
+	}
+	if r.Failed() {
+		os.Exit(1)
+	}
 	return nil
 }
 

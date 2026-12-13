@@ -14,6 +14,7 @@
   <span class="pill" id="pill" role="status">正在读取状态</span>
   <span class="account" id="account"></span>
   <button class="tool" id="panel" title="打开网页控制台" aria-label="打开网页控制台"><svg class="icon" aria-hidden="true"><use href="/assets/icons.svg#external"/></svg><span>网页控制台</span></button>
+  <button class="tool" id="doctor-btn" title="网络诊断" aria-label="网络诊断" aria-haspopup="dialog"><svg class="icon" aria-hidden="true"><use href="/assets/icons.svg#shield"/></svg></button>
   <button class="tool" id="preferences" title="设置" aria-label="设置" aria-haspopup="dialog"><svg class="icon" aria-hidden="true"><use href="/assets/icons.svg#settings"/></svg></button>
 </header>
 
@@ -149,6 +150,23 @@
       <button class="btn primary" id="routes-save" value="save">保存</button>
     </div>
   </form>
+</dialog>
+
+<dialog class="upd doctor-dlg" id="doctor" aria-labelledby="doctor-title">
+  <div class="upd-head">
+    <span class="device-icon"><svg class="icon" aria-hidden="true"><use href="/assets/icons.svg#shield"/></svg></span>
+    <div>
+      <h2 id="doctor-title">网络诊断</h2>
+      <p id="doctor-sum" role="status"></p>
+    </div>
+  </div>
+  <ul class="doctor-list" id="doctor-list" tabindex="0" aria-label="诊断检查项" aria-live="polite"></ul>
+  <p class="dlg-hint" id="doctor-msg" role="status"></p>
+  <div class="upd-actions">
+    <button class="link" id="doctor-copy" disabled><svg class="icon" aria-hidden="true"><use href="/assets/icons.svg#copy"/></svg>复制报告</button>
+    <button class="btn" id="doctor-rerun" disabled><svg class="icon" aria-hidden="true"><use href="/assets/icons.svg#refresh"/></svg>重新检查</button>
+    <button class="btn primary" id="doctor-close" autofocus>关闭</button>
+  </div>
 </dialog>
 
 <div class="toast" id="toast" role="status" aria-live="polite"></div>

@@ -81,6 +81,9 @@ type Status struct {
 	// ApplyError：网络配置没有完全生效的原因（客户端会自动重试）；MagicDNSError：系统没有把 .mesh 域名交给 MagicDNS 的原因
 	ApplyError    string `json:"apply_error,omitempty"`
 	MagicDNSError string `json:"magic_dns_error,omitempty"`
+	// LastSync：最近一次与服务器同步成功的时间；SyncError：之后同步失败的原因（客户端会自动重试）
+	LastSync  time.Time `json:"last_sync,omitempty"`
+	SyncError string    `json:"sync_error,omitempty"`
 }
 
 // RouteInfo 是对端转发的一个网段，以及本机是否在使用它。
@@ -122,6 +125,19 @@ type statusSource struct {
 	// applyErr 是网络配置没有完全生效的原因（如系统路由添加失败），dnsErr 是系统 DNS 没有配置成功的原因
 	applyErr string
 	dnsErr   string
+	// lastSync 是最近一次成功向服务器取到网络地图（含长轮询无变化）的时间，syncErr 是之后同步失败的原因
+	lastSync time.Time
+	syncErr  string
+}
+
+func (e *engine) setSync(err error) {
+	e.status.mu.Lock()
+	defer e.status.mu.Unlock()
+	if err != nil {
+		e.status.syncErr = err.Error()
+		return
+	}
+	e.status.syncErr, e.status.lastSync = "", time.Now()
 }
 
 func (e *engine) setNetMap(nm *protocol.NetMap) {
@@ -134,7 +150,8 @@ func (e *engine) setNetMap(nm *protocol.NetMap) {
 func (e *engine) Status() *Status {
 	e.status.mu.Lock()
 	nm, st := e.status.nm, e.status.st
-	out := &Status{Version: e.status.version, Started: e.status.started, ApplyError: e.status.applyErr, MagicDNSError: e.status.dnsErr}
+	out := &Status{Version: e.status.version, Started: e.status.started, ApplyError: e.status.applyErr, MagicDNSError: e.status.dnsErr,
+		LastSync: e.status.lastSync, SyncError: e.status.syncErr}
 	e.status.mu.Unlock()
 
 	out.Server, out.User = st.Server, st.User

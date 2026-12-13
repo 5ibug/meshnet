@@ -48,7 +48,7 @@ function CheckInstalled($label) {
   $shell = New-Object -ComObject WScript.Shell
   Check ($shell.CreateShortcut($links[1]).TargetPath -ieq (Join-Path $dir 'meshnet-gui.exe')) '桌面快捷方式指向 meshnet-gui.exe'
   $reg = Get-ItemProperty -Path $uninstKey -ErrorAction SilentlyContinue
-  Check ($null -ne $reg -and $reg.DisplayVersion) "“应用和功能”已登记（版本 $($reg.DisplayVersion)）"
+  Check ($null -ne $reg -and $reg.DisplayVersion) "「应用和功能」已登记（版本 $($reg.DisplayVersion)）"
   Check ($reg.QuietUninstallString -like '*uninstall.exe*/S*') '登记了静默卸载命令'
   foreach ($f in 'meshnet.exe', 'wintun.dll') {
     Check (Test-Path (Join-Path $svcDir $f)) "服务目录有 $f"
@@ -77,7 +77,7 @@ Step '静默卸载'
 $code = Run (Join-Path $dir 'uninstall.exe') '/S'
 Check ($code -eq 0) "卸载程序退出码为 0（实际 $code）"
 Check (WaitFor { -not (Get-Service MeshNet -ErrorAction SilentlyContinue) } 30) '后台服务已移除'
-Check (-not (Test-Path $uninstKey)) '“应用和功能”登记已删除'
+Check (-not (Test-Path $uninstKey)) '「应用和功能」登记已删除'
 foreach ($l in $links) { Check (-not (Test-Path $l)) "快捷方式已删除：$l" }
 Check (WaitFor { -not (Test-Path (Join-Path $svcDir 'meshnet.exe')) } 15) '服务目录中的程序已删除'
 # 卸载程序退出后由 cmd 延迟几秒删除整个目录

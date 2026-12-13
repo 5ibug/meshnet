@@ -571,6 +571,61 @@ function openSite(path) {
 }
 
 $("#panel").addEventListener("click", () => openSite("/user/"));
+
+// ---------- 网络诊断 ----------
+
+const DOCTOR_LABEL = { ok: "正常", warn: "注意", fail: "故障", info: "参考", skip: "未检查" };
+let doctorText = "";
+
+async function runDoctor() {
+  const sum = $("#doctor-sum");
+  const list = $("#doctor-list");
+  sum.className = "loading";
+  sum.textContent = "正在检查…";
+  $("#doctor-msg").textContent = "";
+  $("#doctor-rerun").disabled = $("#doctor-copy").disabled = true;
+  list.replaceChildren();
+  try {
+    const r = await api("GET", "/doctor");
+    doctorText = r.text;
+    const checks = r.report.checks;
+    const fails = checks.filter((c) => c.level === "fail").length;
+    const warns = checks.filter((c) => c.level === "warn").length;
+    sum.className = fails ? "fail" : warns ? "warn" : "ok";
+    sum.textContent = fails ? `发现 ${fails} 个问题${warns ? `，${warns} 项需要留意` : ""}。`
+      : warns ? `可以正常使用，${warns} 项需要留意。` : "一切正常。";
+    list.replaceChildren(...checks.map((c) => h("li", { class: "check " + c.level },
+      h("span", { class: "check-mark pill" }, DOCTOR_LABEL[c.level] || "参考"),
+      h("div", { class: "check-body" },
+        h("div", { class: "check-head" }, h("strong", null, c.name), h("span", null, c.summary)),
+        (c.details || []).length ? h("ul", { class: "check-details" }, c.details.map((d) => h("li", null, d))) : null,
+        c.hint ? h("p", { class: "check-hint" }, h("strong", null, "建议"), c.hint) : null))));
+    $("#doctor-copy").disabled = false;
+  } catch (e) {
+    sum.className = "fail";
+    sum.textContent = "诊断没有完成：" + e.message;
+  } finally {
+    $("#doctor-rerun").disabled = false;
+  }
+}
+
+$("#doctor-btn").addEventListener("click", () => {
+  $("#toast").classList.remove("show");
+  $("#doctor").showModal();
+  runDoctor();
+});
+$("#doctor-rerun").addEventListener("click", runDoctor);
+$("#doctor-close").addEventListener("click", () => $("#doctor").close());
+$("#doctor-copy").addEventListener("click", async () => {
+  try {
+    await api("POST", "/copy", { text: doctorText });
+    $("#doctor-msg").classList.remove("error");
+    $("#doctor-msg").textContent = "已复制诊断报告，可以直接发给管理员。报告里没有密码、密钥和公网 IP。";
+  } catch (e) {
+    $("#doctor-msg").classList.add("error");
+    $("#doctor-msg").textContent = e.message;
+  }
+});
 $("#download").addEventListener("click", () => openSite("/#download"));
 $("#autoupdate").addEventListener("change", async (e) => {
   autoBusy = true;

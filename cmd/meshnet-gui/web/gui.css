@@ -23,7 +23,7 @@
   gap: 6px; color: var(--ink-2); font-size: 13px;
 }
 .tool:hover { background: var(--tint); color: var(--accent); }
-#preferences, #close-settings { font-size: 16px; }
+#doctor-btn, #preferences, #close-settings { font-size: 16px; }
 #panel { padding-inline: 10px; color: var(--accent); background: var(--tint); }
 #panel:hover { background: var(--tint-strong); }
 main {
@@ -249,4 +249,57 @@ dialog h2 { font-size: 18px; }
   .actions { margin-top: 14px; }
   .auth-code { margin-top: 8px; font-size: 19px; }
   .setting-row { padding-block: 10px; }
+}
+
+/* 网络诊断 */
+.doctor-dlg { --gutter: 22px; width: min(560px, calc(100vw - 32px)); }
+.doctor-dlg[open] { display: flex; flex-direction: column; }
+.doctor-dlg .upd-head, .doctor-dlg .upd-actions { flex: none; padding-inline: var(--gutter); }
+.doctor-dlg .ok { --status: var(--direct); --status-bg: var(--green-bg); }
+.doctor-dlg .warn { --status: var(--relay); --status-bg: var(--amber-bg); }
+.doctor-dlg .fail { --status: var(--danger); --status-bg: var(--red-bg); }
+.doctor-dlg .info { --status: var(--accent); --status-bg: var(--tint); }
+.doctor-dlg .skip { --status: var(--muted); --status-bg: var(--bg); }
+#doctor-sum { margin-top: 3px; color: var(--status, var(--accent)); font-weight: 550; }
+#doctor-sum.loading::before {
+  content: ""; display: inline-block; width: 11px; height: 11px; margin-right: 7px; vertical-align: -2px;
+  border: 2px solid var(--tint-strong); border-top-color: currentColor; border-radius: 50%;
+  animation: doctor-spin .8s linear infinite;
+}
+@keyframes doctor-spin { to { transform: rotate(1turn); } }
+
+.doctor-list {
+  --name-width: 6.5em;
+  list-style: none; margin-inline: var(--gutter); padding: 0; border-block: 1px solid var(--line-soft);
+  min-height: 0; max-height: 480px; overflow-y: auto; -webkit-user-select: text; user-select: text;
+}
+.doctor-list:empty { display: none; }
+.doctor-list > .check { display: flex; align-items: flex-start; gap: 12px; padding: 10px 0; cursor: default; }
+.doctor-list > .check + .check { border-top: 1px solid var(--line-soft); }
+.check-mark {
+  flex: none; justify-content: center; width: 54px; padding: 1px 0;
+  color: var(--status); background: var(--status-bg);
+}
+.check.skip .check-mark::before { display: none; }
+.check-body { min-width: 0; flex: 1; }
+.check-head { display: grid; grid-template-columns: var(--name-width) minmax(0, 1fr); color: var(--ink-2); }
+.check-head strong { color: var(--ink); padding-right: 8px; }
+.check.fail .check-head, .check.fail .check-head strong { color: var(--danger); font-weight: 650; }
+.check.skip .check-head, .check.skip .check-head strong { color: var(--muted); font-weight: 400; }
+.check-details { margin-top: 3px; padding-left: var(--name-width); list-style: none; color: var(--muted); }
+.check-details li { font-size: 12px; font-variant-numeric: tabular-nums; }
+.check-hint {
+  margin-top: 7px; padding: 7px 10px; border-radius: 8px;
+  background: var(--status-bg); color: var(--ink-2); font-size: 12px;
+}
+.check-hint strong { margin-right: 8px; color: var(--status); }
+#doctor-msg { flex: none; margin: 0 var(--gutter); max-height: 20vh; overflow-y: auto; color: var(--direct); }
+#doctor-msg:not(:empty) { margin-top: 10px; }
+#doctor-msg.error { color: var(--danger); }
+#doctor-copy:hover:not(:disabled) { color: var(--accent); }
+#doctor-copy:disabled { text-decoration: none; }
+@media (max-width: 560px), (max-height: 420px) {
+  .doctor-dlg { --gutter: 16px; }
+  .doctor-dlg .upd-head, .doctor-dlg .upd-actions { padding-block: 12px; gap: 10px; }
+  .doctor-list > .check { padding-block: 8px; gap: 10px; }
 }

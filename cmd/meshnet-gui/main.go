@@ -393,6 +393,13 @@ func (g *gui) routes(mux *http.ServeMux) {
 		}
 		writeJSON(w, map[string]any{"running": true, "status": st, "app": g.appState()})
 	})
+	// 网络诊断：逐项检查并给出建议，text 是可以复制给管理员的纯文本报告
+	mux.HandleFunc("GET /api/doctor", func(w http.ResponseWriter, r *http.Request) {
+		ctx, cancel := context.WithTimeout(r.Context(), 30*time.Second)
+		defer cancel()
+		rep := client.Diagnose(ctx, g.lc, nil)
+		writeJSON(w, map[string]any{"report": rep, "text": rep.Text()})
+	})
 	mux.HandleFunc("POST /api/up", simple(func(ctx context.Context) error { return g.lc.Up(ctx) }))
 	mux.HandleFunc("POST /api/down", simple(func(ctx context.Context) error { return g.lc.Down(ctx) }))
 	mux.HandleFunc("POST /api/logout", simple(func(ctx context.Context) error { return g.lc.Logout(ctx) }))
