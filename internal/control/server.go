@@ -45,7 +45,9 @@ type Options struct {
 	ReleaseDir string
 	// RelayBinDir 存放供中继节点下载的 meshrelay-linux-{amd64,arm64}，默认 /usr/local/share/meshnet。
 	RelayBinDir string
-	Logf        func(format string, args ...any)
+	// Version 是服务端版本号（与同一安装包中的 meshrelay 相同）；中继节点比它旧时自动升级。
+	Version string
+	Logf    func(format string, args ...any)
 }
 
 type userRec struct {
@@ -125,6 +127,8 @@ type Server struct {
 	relaySig   string // 当前下发的中继列表摘要，变化时通知所有设备
 	ticketKey  ed25519.PrivateKey
 	revoked    map[key.Public]time.Time
+	binMu      sync.Mutex
+	binCache   map[string]*relayBin
 	stop       chan struct{}
 	stopOnce   sync.Once
 }

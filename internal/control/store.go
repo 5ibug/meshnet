@@ -31,7 +31,7 @@ type store struct {
 	relays   map[string]string
 }
 
-const schemaVersion = 3
+const schemaVersion = 4
 
 var migrations = []string{
 	// 1：初始结构
@@ -92,6 +92,8 @@ var migrations = []string{
 		hostname     TEXT NOT NULL DEFAULT '',
 		created      TEXT NOT NULL DEFAULT ''
 	);`,
+	// 4：中继节点的 STUN 端口（0 表示不提供）
+	`ALTER TABLE relay_nodes ADD COLUMN stun_port INTEGER NOT NULL DEFAULT 3478;`,
 }
 
 // dbPath 返回数据库文件路径。兼容旧参数：-data xxx.json 时使用同目录下的 xxx.db。
@@ -262,14 +264,14 @@ func (st *store) load() (*persisted, error) {
 		return nil, err
 	}
 
-	rows, err = st.db.Query(`SELECT id, code, name, url, enabled, secret_hash, join_hash, join_expires, hostname, created FROM relay_nodes`)
+	rows, err = st.db.Query(`SELECT id, code, name, url, enabled, secret_hash, join_hash, join_expires, hostname, created, stun_port FROM relay_nodes`)
 	if err != nil {
 		return nil, err
 	}
 	for rows.Next() {
 		n := &relayNodeRec{}
 		var exp, created string
-		if err := rows.Scan(&n.ID, &n.Code, &n.Name, &n.URL, &n.Enabled, &n.SecretHash, &n.JoinHash, &exp, &n.Hostname, &created); err != nil {
+		if err := rows.Scan(&n.ID, &n.Code, &n.Name, &n.URL, &n.Enabled, &n.SecretHash, &n.JoinHash, &exp, &n.Hostname, &created, &n.STUNPort); err != nil {
 			rows.Close()
 			return nil, err
 		}
@@ -449,9 +451,9 @@ func (st *store) save(p *persisted) error {
 		if st.relays[id] == sg {
 			continue
 		}
-		if _, err := tx.Exec(`INSERT OR REPLACE INTO relay_nodes (id, code, name, url, enabled, secret_hash, join_hash, join_expires, hostname, created)
-			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-			n.ID, n.Code, n.Name, n.URL, n.Enabled, n.SecretHash, n.JoinHash, fmtTime(n.JoinExpires), n.Hostname, fmtTime(n.Created)); err != nil {
+		if _, err := tx.Exec(`INSERT OR REPLACE INTO relay_nodes (id, code, name, url, enabled, secret_hash, join_hash, join_expires, hostname, created, stun_port)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+			n.ID, n.Code, n.Name, n.URL, n.Enabled, n.SecretHash, n.JoinHash, fmtTime(n.JoinExpires), n.Hostname, fmtTime(n.Created), n.STUNPort); err != nil {
 			return fmt.Errorf("保存中继节点 %s: %w", n.Name, err)
 		}
 	}

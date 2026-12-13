@@ -111,8 +111,13 @@ type RelayRegion struct {
 	ID   int    `json:"id"`
 	Code string `json:"code"` // 简短代号，如 hk
 	Name string `json:"name"` // 显示名，如 香港
-	// URL 是中继节点地址，如 https://hk.mesh.example.com。区域 1 为空，表示与控制服务器相同。
+	// URL 是中继节点地址，如 https://hk.mesh.example.com:8443。区域 1 为空，表示与控制服务器相同。
 	URL string `json:"url,omitempty"`
+	// TLSPin 是节点 TLS 证书公钥的指纹（"sha256/" + base64(SHA-256(SubjectPublicKeyInfo))）。
+	// 节点使用自签证书，客户端只认这个指纹，不按证书机构校验。区域 1 为空（按系统根证书校验）。
+	TLSPin string `json:"tls_pin,omitempty"`
+	// STUNPort 是节点上 STUN 服务的 UDP 端口，0 表示没有。
+	STUNPort int `json:"stun_port,omitempty"`
 }
 
 // RelayRegionControl 是控制服务器内置中继的区域 ID。
@@ -212,13 +217,22 @@ type RelayJoinRequest struct {
 }
 
 type RelayJoinResponse struct {
-	ID     int    `json:"id"`
-	Secret string `json:"secret"`
+	ID     int         `json:"id"`
+	Secret string      `json:"secret"`
+	Region RelayRegion `json:"region"`
 }
 
 type RelayHeartbeatRequest struct {
 	Version string `json:"version"`
-	Clients int    `json:"clients"` // 当前连接数
+	Arch    string `json:"arch,omitempty"` // 节点的 CPU 架构（amd64 / arm64），用于自动升级
+	Clients int    `json:"clients"`        // 当前连接数
+	// TLS 是节点当前使用的证书。
+	TLS *RelayTLSStatus `json:"tls,omitempty"`
+	// STUNPort 是正在监听的 STUN 端口（0 表示没有），STUNError 是监听失败的原因。
+	STUNPort  int    `json:"stun_port,omitempty"`
+	STUNError string `json:"stun_error,omitempty"`
+	// UpdateError 是最近一次自动升级失败的原因。
+	UpdateError string `json:"update_error,omitempty"`
 	// Stats 是各设备经本节点转发的累计字节数（节点进程启动以来），键为设备公钥。
 	Stats map[string]RelayStat `json:"stats,omitempty"`
 }
@@ -226,6 +240,23 @@ type RelayHeartbeatRequest struct {
 type RelayStat struct {
 	Sent     uint64 `json:"sent"`
 	Received uint64 `json:"received"`
+}
+
+// RelayTLSStatus 描述节点的 TLS 证书。
+type RelayTLSStatus struct {
+	Mode      string    `json:"mode"` // self-signed（自签，自动续期）或 file（管理员自备的证书文件）
+	Pin       string    `json:"pin"`
+	Names     []string  `json:"names,omitempty"`
+	NotBefore time.Time `json:"not_before"`
+	NotAfter  time.Time `json:"not_after"`
+}
+
+// RelayUpdate 告诉节点有新版本程序可以升级。
+type RelayUpdate struct {
+	Version string `json:"version"`
+	URL     string `json:"url"`
+	Size    int64  `json:"size"`
+	SHA256  string `json:"sha256"`
 }
 
 type RelayHeartbeatResponse struct {
@@ -236,6 +267,8 @@ type RelayHeartbeatResponse struct {
 	TicketKey string `json:"ticket_key"`
 	// Revoked 是最近被注销 / 停用的设备：在 Time 之前签发的票据一律无效，已有连接要断开。
 	Revoked []RelayRevocation `json:"revoked,omitempty"`
+	// Update 不为空时节点应升级到这个版本（下载、校验后替换自身并重启）。
+	Update *RelayUpdate `json:"update,omitempty"`
 }
 
 type RelayRevocation struct {

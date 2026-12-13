@@ -3,7 +3,9 @@ package e2e
 import (
 	"bytes"
 	"context"
+	"crypto/tls"
 	"encoding/json"
+	"net"
 	"net/http"
 	"net/http/cookiejar"
 	"net/http/httptest"
@@ -14,6 +16,7 @@ import (
 	"time"
 
 	"github.com/5ibug/meshnet/internal/protocol"
+	"github.com/5ibug/meshnet/internal/relay"
 	"github.com/5ibug/meshnet/internal/relaynode"
 )
 
@@ -72,33 +75,39 @@ func TestMeshOverMultiRelay(t *testing.T) {
 	ts := httptest.NewServer(srv)
 	defer ts.Close()
 
-	// 独立中继节点（明文 HTTP，生产环境是 HTTPS）
-	var node atomic.Pointer[relaynode.Node]
-	rts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if n := node.Load(); n != nil {
-			n.ServeHTTP(w, r)
-			return
-		}
-		http.Error(w, "starting", http.StatusServiceUnavailable)
-	}))
-	defer rts.Close()
-	token := adminAddRelay(t, ts.URL, "boss", "bosspass", "hk", "香港", rts.URL)
+	// 独立中继节点：HTTPS + 自签证书，客户端按控制服务器下发的指纹校验
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	relayURL := "https://" + ln.Addr().String()
+	token := adminAddRelay(t, ts.URL, "boss", "bosspass", "hk", "香港", relayURL)
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	cfg, err := relaynode.Join(ctx, ts.URL, token, "hk-test", "test")
 	if err != nil {
 		t.Fatal(err)
 	}
-	n := relaynode.New(cfg, "test", func(f string, a ...any) { logf("[hk] "+f, a...) })
+	n := relaynode.New(cfg, relaynode.Options{Version: "test", Logf: func(f string, a ...any) { logf("[hk] "+f, a...) }})
 	if err := n.Start(ctx); err != nil {
 		t.Fatal(err)
 	}
-	node.Store(n)
+	hs := &http.Server{Handler: n, TLSConfig: n.TLSConfig(),
+		TLSNextProto: map[string]func(*http.Server, *tls.Conn, http.Handler){}}
+	go hs.ServeTLS(ln, "", "")
+	defer hs.Close()
 	region := n.Region().ID
+
+	// 指纹不符的连接被拒绝（模拟被劫持）
+	bad := relay.PinnedTLSConfig("127.0.0.1", relay.PinPrefix+"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=")
+	if c, err := tls.Dial("tcp", ln.Addr().String(), bad); err == nil {
+		c.Close()
+		t.Fatal("指纹不符的证书竟然通过了校验")
+	}
 
 	// 模拟网络位置：到香港节点 5ms，到主服务器 60ms
 	probe := func(_ context.Context, url string) (time.Duration, error) {
-		if strings.HasPrefix(url, rts.URL) {
+		if strings.HasPrefix(url, relayURL) {
 			return 5 * time.Millisecond, nil
 		}
 		return 60 * time.Millisecond, nil
@@ -110,14 +119,14 @@ func TestMeshOverMultiRelay(t *testing.T) {
 	b.start()
 	nm := a.waitFor("hk-desktop 常驻香港节点", peerHome("hk-desktop", region))
 	b.waitFor("hk-laptop 常驻香港节点", peerHome("hk-laptop", region))
-	if len(nm.Relays) != 2 || nm.Relays[1].ID != region {
+	if len(nm.Relays) != 2 || nm.Relays[1].ID != region || nm.Relays[1].TLSPin != n.TLSStatus().Pin {
 		t.Fatalf("中继列表不对: %+v", nm.Relays)
 	}
 	keyA := nm.Self.NodeKey
 
 	ip := peerIP(nm, "hk-desktop")
-	ln := echoServer(t, b.netstack(), ip, 7200)
-	defer ln.Close()
+	echo := echoServer(t, b.netstack(), ip, 7200)
+	defer echo.Close()
 	d := roundTrip(t, a.netstack(), netip.AddrPortFrom(ip, 7200), 1<<20)
 	t.Logf("经香港节点 1MB 回显耗时 %v", d)
 	if st := n.Stats()[keyA]; st.BytesSent < 1<<20 || st.BytesReceived < 1<<20 {
@@ -125,7 +134,7 @@ func TestMeshOverMultiRelay(t *testing.T) {
 	}
 
 	// 节点宕机：连接断开、地址不可达，数据自动改走主服务器
-	rts.Listener.Close()
+	hs.Close()
 	n.CloseConnections()
 	before := n.Stats()[keyA]
 	d = roundTrip(t, a.netstack(), netip.AddrPortFrom(ip, 7200), 256<<10)

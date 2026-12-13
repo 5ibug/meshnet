@@ -53,7 +53,6 @@ type Manager struct {
 	opts ManagerOptions
 	recv chan Packet
 	r1   *Client
-	http *http.Client
 
 	mu       sync.Mutex
 	ctx      context.Context // Run 的 ctx，Run 之前为 nil
@@ -86,7 +85,6 @@ func NewManager(o ManagerOptions) *Manager {
 	m := &Manager{
 		opts:     o,
 		recv:     make(chan Packet, 1024),
-		http:     &http.Client{Timeout: probeTimeout},
 		regions:  map[int]protocol.RelayRegion{},
 		conns:    map[int]*regionConn{},
 		peerHome: map[key.Public]int{},
@@ -172,6 +170,7 @@ func (m *Manager) connLocked(id int) *regionConn {
 		return nil
 	}
 	rc := &regionConn{c: newClient(reg.URL, m.getTicket, "", m.prefixLog(reg), m.recv)}
+	rc.c.pin = reg.TLSPin
 	rc.lastSend.Store(time.Now().UnixNano())
 	rc.c.onChange = m.changed
 	m.conns[id] = rc
@@ -233,9 +232,9 @@ func (m *Manager) SetNetMap(relays []protocol.RelayRegion, peers []protocol.Node
 	}
 	changed := len(regions) != len(m.regions)
 	for id, r := range regions {
-		if old, ok := m.regions[id]; !ok || old.URL != r.URL {
+		if old, ok := m.regions[id]; !ok || old.URL != r.URL || old.TLSPin != r.TLSPin {
 			changed = true
-			m.closeLocked(id) // 地址变了，按新地址重连
+			m.closeLocked(id) // 地址或证书变了，按新配置重连
 		}
 	}
 	for id := range m.regions {
@@ -372,24 +371,24 @@ func (m *Manager) probeLoop(ctx context.Context) {
 
 func (m *Manager) probeOnce(ctx context.Context) {
 	m.mu.Lock()
-	targets := map[int]string{}
+	targets := map[int]protocol.RelayRegion{}
 	for id, r := range m.regions {
-		targets[id] = r.URL
+		targets[id] = r
 	}
 	m.mu.Unlock()
 	if len(targets) == 0 {
 		return
 	}
-	targets[protocol.RelayRegionControl] = m.opts.ServerURL
+	targets[protocol.RelayRegionControl] = protocol.RelayRegion{ID: protocol.RelayRegionControl, URL: m.opts.ServerURL}
 
 	var wg sync.WaitGroup
 	var lmu sync.Mutex
 	lat := map[int]float64{}
-	for id, u := range targets {
+	for id, r := range targets {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			if d, err := m.probe(ctx, u); err == nil {
+			if d, err := m.probe(ctx, r.URL, r.TLSPin); err == nil {
 				lmu.Lock()
 				lat[id] = float64(d.Microseconds()) / 1000
 				lmu.Unlock()
@@ -473,7 +472,7 @@ func chooseHome(cur int, lat map[int]float64) int {
 	return cur
 }
 
-func (m *Manager) probe(ctx context.Context, base string) (time.Duration, error) {
+func (m *Manager) probe(ctx context.Context, base, pin string) (time.Duration, error) {
 	u, err := url.Parse(base)
 	if err != nil {
 		return 0, err
@@ -482,13 +481,15 @@ func (m *Manager) probe(ctx context.Context, base string) (time.Duration, error)
 	if m.opts.Probe != nil {
 		return m.opts.Probe(ctx, target)
 	}
+	hc := probeClient(u.Hostname(), pin)
+	defer hc.CloseIdleConnections()
 	// 第一次请求包含建连和 TLS 握手，取多次里最快的一次作为往返延迟
 	var best time.Duration
 	var lastErr error
 	for range probeCount {
 		start := time.Now()
 		req, _ := http.NewRequestWithContext(ctx, "GET", target, nil)
-		resp, err := m.http.Do(req)
+		resp, err := hc.Do(req)
 		if err != nil {
 			lastErr = err
 			continue

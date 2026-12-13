@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -21,9 +22,13 @@ import (
 	"github.com/5ibug/meshnet/internal/relaynode"
 )
 
-func rawHeartbeat(t *testing.T, base string, cfg relaynode.Config) (int, *protocol.RelayHeartbeatResponse) {
+func rawHeartbeat(t *testing.T, base string, cfg relaynode.Config, req ...protocol.RelayHeartbeatRequest) (int, *protocol.RelayHeartbeatResponse) {
 	t.Helper()
-	b, _ := json.Marshal(protocol.RelayHeartbeatRequest{Version: "test"})
+	hr := protocol.RelayHeartbeatRequest{Version: "test"}
+	if len(req) > 0 {
+		hr = req[0]
+	}
+	b, _ := json.Marshal(hr)
 	r, _ := http.NewRequest("POST", base+"/api/relay-node/heartbeat", bytes.NewReader(b))
 	r.Header.Set("Authorization", fmt.Sprintf("Relay %d:%s", cfg.ID, cfg.Secret))
 	res, err := http.DefaultClient.Do(r)
@@ -55,7 +60,7 @@ func TestRelayNodes(t *testing.T) {
 	path := filepath.Join(dir, "data.db")
 	binDir := filepath.Join(dir, "bin")
 	os.MkdirAll(binDir, 0o755)
-	srv, err := New(Options{DataPath: path, RelayBinDir: binDir, Logf: t.Logf})
+	srv, err := New(Options{DataPath: path, RelayBinDir: binDir, Version: "0.6.0", Logf: t.Logf})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -83,7 +88,17 @@ func TestRelayNodes(t *testing.T) {
 			t.Fatalf("应拒绝 %v，实际 %d %v", bad, code, out)
 		}
 	}
-	code, out := admin.do("POST", "/admin/api/relays", map[string]string{"code": "HK", "name": "香港", "url": "https://hk.example.com/"}, true)
+	// STUN 端口：先占一个空闲的 UDP 端口
+	stunPC, err := net.ListenPacket("udp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer stunPC.Close()
+	stunPort := stunPC.LocalAddr().(*net.UDPAddr).Port
+	if code, _ := admin.do("POST", "/admin/api/relays", map[string]any{"code": "x", "name": "x", "url": "https://x.example.com", "stun_port": 70000}, true); code != 400 {
+		t.Fatalf("STUN 端口超范围应被拒绝: %d", code)
+	}
+	code, out := admin.do("POST", "/admin/api/relays", map[string]any{"code": "HK", "name": "香港", "url": "https://HK.example.com:8443/", "stun_port": stunPort}, true)
 	if code != 200 {
 		t.Fatalf("添加节点失败: %d %v", code, out)
 	}
@@ -93,7 +108,7 @@ func TestRelayNodes(t *testing.T) {
 		t.Fatalf("加入命令不对: %q", cmd)
 	}
 	rel := out["relay"].(map[string]any)
-	if rel["code"] != "hk" || rel["url"] != "https://hk.example.com" || rel["joined"] != false {
+	if rel["code"] != "hk" || rel["url"] != "https://hk.example.com:8443" || rel["joined"] != false || rel["port"] != 8443.0 || rel["stun_port"] != float64(stunPort) {
 		t.Fatalf("节点信息不对: %v", rel)
 	}
 	id := int(rel["id"].(float64))
@@ -123,16 +138,44 @@ func TestRelayNodes(t *testing.T) {
 	}
 
 	// 心跳后节点上线，下发给客户端
-	node := relaynode.New(cfg, "test", t.Logf)
+	if cfg.Region.URL != "https://hk.example.com:8443" || cfg.Region.STUNPort != stunPort {
+		t.Fatalf("加入时返回的节点配置不对: %+v", cfg.Region)
+	}
+
+	// 只发心跳、还没上报证书指纹：HTTPS 节点不下发（客户端无法校验）
+	node := relaynode.New(cfg, relaynode.Options{Version: "0.6.0", Logf: t.Logf})
 	if err := node.Heartbeat(ctx); err != nil {
 		t.Fatal(err)
 	}
-	if r := node.Region(); r.ID != id || r.Code != "hk" || r.URL != "https://hk.example.com" {
+	if nm := fetchNetMap(t, ts.URL, tokA); len(nm.Relays) != 0 {
+		t.Fatalf("没有证书指纹的节点不应下发: %+v", nm.Relays)
+	}
+	nctx, ncancel := context.WithCancel(ctx)
+	defer ncancel()
+	if err := node.Start(nctx); err != nil {
+		t.Fatal(err)
+	}
+	if r := node.Region(); r.ID != id || r.Code != "hk" || r.URL != "https://hk.example.com:8443" {
 		t.Fatalf("节点配置不对: %+v", r)
 	}
+	tlsSt := node.TLSStatus()
+	if tlsSt == nil || tlsSt.Mode != "self-signed" || len(tlsSt.Names) != 1 || tlsSt.Names[0] != "hk.example.com" {
+		t.Fatalf("证书不对: %+v", tlsSt)
+	}
 	nm := fetchNetMap(t, ts.URL, tokA)
-	if len(nm.Relays) != 2 || nm.Relays[0].ID != protocol.RelayRegionControl || nm.Relays[1].ID != id || nm.Relays[1].URL != "https://hk.example.com" {
+	if len(nm.Relays) != 2 || nm.Relays[0].ID != protocol.RelayRegionControl || nm.Relays[1].ID != id ||
+		nm.Relays[1].URL != "https://hk.example.com:8443" || nm.Relays[1].TLSPin != tlsSt.Pin {
 		t.Fatalf("中继列表不对: %+v", nm.Relays)
+	}
+	if nm.Relays[1].STUNPort != 0 {
+		t.Fatalf("节点没在监听 STUN，不应下发 STUN 端口: %+v", nm.Relays[1])
+	}
+	// 节点开始提供 STUN 后下发
+	go node.ServeSTUN(stunPC)
+	time.Sleep(50 * time.Millisecond)
+	node.Heartbeat(ctx)
+	if nm = fetchNetMap(t, ts.URL, tokA); nm.Relays[1].STUNPort != stunPort {
+		t.Fatalf("STUN 端口没有下发: %+v", nm.Relays[1])
 	}
 
 	// 票据：用控制服务器的公钥能验证，身份正确
@@ -162,8 +205,11 @@ func TestRelayNodes(t *testing.T) {
 		t.Fatalf("节点列表不对: %d %v", code, out)
 	}
 	hk := list[1].(map[string]any)
-	if hk["online"] != true || hk["joined"] != true || hk["hostname"] != "hk-1" {
+	if hk["online"] != true || hk["joined"] != true || hk["hostname"] != "hk-1" || hk["stun_listening"] != true {
 		t.Fatalf("节点状态不对: %v", hk)
+	}
+	if tl, _ := hk["tls"].(map[string]any); tl == nil || tl["pin"] != tlsSt.Pin || tl["mode"] != "self-signed" {
+		t.Fatalf("后台证书状态不对: %v", hk["tls"])
 	}
 
 	// 停用：不再下发，对端常驻中继也不再生效
@@ -215,6 +261,22 @@ func TestRelayNodes(t *testing.T) {
 	res.Body.Close()
 	if !bytes.Equal(b, bin) {
 		t.Fatal("下载内容不对")
+	}
+
+	// 自动升级：节点版本比服务端旧、且有该架构的程序时，心跳返回升级信息
+	_, hb = rawHeartbeat(t, ts.URL, cfg, protocol.RelayHeartbeatRequest{Version: "0.5.9", Arch: "amd64"})
+	if u := hb.Update; u == nil || u.Version != "0.6.0" || u.SHA256 != hex.EncodeToString(sum[:]) || u.Size != int64(len(bin)) ||
+		u.URL != ts.URL+"/relay/download/meshrelay-linux-amd64" {
+		t.Fatalf("升级信息不对: %+v", hb.Update)
+	}
+	for _, req := range []protocol.RelayHeartbeatRequest{
+		{Version: "0.6.0", Arch: "amd64"}, // 已是最新
+		{Version: "0.5.9", Arch: "arm64"}, // 没有该架构的程序
+		{Version: "dev", Arch: "amd64"},   // 开发版本不升级
+	} {
+		if _, hb := rawHeartbeat(t, ts.URL, cfg, req); hb.Update != nil {
+			t.Fatalf("%+v 不应升级: %+v", req, hb.Update)
+		}
 	}
 	for _, bad := range []string{"meshrelay-linux-386", "..%2Fdata.db", "meshcontrol"} {
 		if res, _ := http.Get(ts.URL + "/relay/download/" + bad); res.StatusCode != 404 {

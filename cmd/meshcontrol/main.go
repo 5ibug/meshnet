@@ -12,6 +12,7 @@ package main
 import (
 	"crypto/tls"
 	"flag"
+	"fmt"
 	"log"
 	"net/http"
 	"net/netip"
@@ -26,6 +27,9 @@ import (
 	"github.com/5ibug/meshnet/internal/control"
 )
 
+// version 由 build.sh 通过 -ldflags "-X main.version=..." 写入；中继节点据此自动升级。
+var version = "dev"
+
 func main() {
 	listen := flag.String("listen", ":8080", "HTTP 监听地址（未设置 -domain 时使用）")
 	domain := flag.String("domain", "", "服务器域名；设置后在 443 端口启用 HTTPS 并自动申请证书")
@@ -39,8 +43,13 @@ func main() {
 	cert := flag.String("tls-cert", "", "自备 TLS 证书文件（与 -domain 二选一）")
 	keyFile := flag.String("tls-key", "", "自备 TLS 私钥文件")
 	releaseDir := flag.String("release-dir", "", "管理后台上传的安装包保存目录（默认为数据文件所在目录下的 releases/）")
+	showVersion := flag.Bool("version", false, "显示版本号")
 	relayBinDir := flag.String("relay-bin-dir", "/usr/local/share/meshnet", "供独立中继节点下载的 meshrelay-linux-{amd64,arm64} 所在目录")
 	flag.Parse()
+	if *showVersion {
+		fmt.Println(version)
+		return
+	}
 
 	p, err := netip.ParsePrefix(*prefix)
 	if err != nil {
@@ -52,7 +61,7 @@ func main() {
 			adminList = append(adminList, a)
 		}
 	}
-	srv, err := control.New(control.Options{DataPath: *data, Prefix: p, AllowSignup: *signup, Admins: adminList, PublicURL: *publicURL, ReleaseDir: *releaseDir, RelayBinDir: *relayBinDir})
+	srv, err := control.New(control.Options{DataPath: *data, Prefix: p, AllowSignup: *signup, Admins: adminList, PublicURL: *publicURL, ReleaseDir: *releaseDir, RelayBinDir: *relayBinDir, Version: version})
 	if err != nil {
 		log.Fatal(err)
 	}

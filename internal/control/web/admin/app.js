@@ -322,30 +322,57 @@ function relayState(r) {
   return h("span", { class: "state" }, "在线");
 }
 
+function relayPorts(r) {
+  if (r.builtin) return h("span", { class: "cell-sub" }, "随主服务器");
+  const stun = !r.stun_port ? "无 STUN"
+    : r.stun_error ? h("span", { class: "cell-warn", title: r.stun_error }, `UDP ${r.stun_port} 监听失败`)
+    : r.online && !r.stun_listening ? `UDP ${r.stun_port}（等待生效）`
+    : `UDP ${r.stun_port}`;
+  return h("div", null, `TCP ${r.port}`, typeof stun === "string" ? h("span", { class: "cell-sub" }, stun) : stun);
+}
+
+function relayCert(r) {
+  if (r.builtin) return h("span", { class: "cell-sub" }, "随主服务器");
+  const c = r.tls;
+  if (!c) return h("span", { class: "cell-sub" }, r.url.startsWith("http://") ? "明文（仅测试）" : "—");
+  const days = Math.floor((new Date(c.not_after) - Date.now()) / 86400000);
+  const kind = c.mode === "file" ? "证书文件" : "自签，自动续签";
+  const until = `有效至 ${fmtDate(c.not_after)}`;
+  // 自签证书剩 30 天时自动续签；证书文件需要管理员自己更新
+  const warn = days < 0 ? "已过期" : c.mode === "file" && days < 15 ? `${days} 天后过期` : null;
+  return h("div", { title: `公钥指纹（客户端按它校验）：\n${c.pin}\n证书名称：${(c.names || []).join(", ")}` },
+    kind,
+    h("span", { class: "cell-sub" }, until),
+    warn ? h("span", { class: "cell-warn" }, warn) : null,
+    h("span", { class: "cell-sub pin" }, c.pin.slice(0, 7 + 12) + "…"));
+}
+
 function renderRelays(d) {
   $("#relay-bin-missing").hidden = d.bin_ok;
   $("#relay-bin-path").textContent = d.bin_dir + "/meshrelay-linux-amd64";
   $("#relay-rows").replaceChildren(...d.relays.map((r) => {
     const sub = r.builtin ? ["内置于控制服务器，所有设备始终连接"]
-      : [[r.code, r.url].join("  ·  "), [r.version && "v" + r.version, r.addr, r.hostname].filter(Boolean).join("  ·  ")].filter(Boolean);
+      : [[r.code, r.url].join("  ·  "), [r.version && "v" + r.version, r.arch, r.addr, r.hostname].filter(Boolean).join("  ·  ")].filter(Boolean);
     const lat = Object.entries(r.latency || {}).sort((a, b) => a[1] - b[1]);
     const latTitle = lat.length ? "各设备到此节点的延迟：\n" + lat.map(([n, ms]) => `${n}  ${Math.round(ms)} ms`).join("\n") : null;
     const actions = r.builtin ? [] : [
+      h("button", { class: "btn-text", onclick: () => editRelay(r) }, "编辑"),
       h("button", { class: "btn-text", onclick: () => relayJoin(r) }, r.joined ? "重新加入" : "加入命令"),
-      h("button", { class: "btn-text", onclick: () => editRelay(r, "name") }, "重命名"),
-      h("button", { class: "btn-text", onclick: () => editRelay(r, "url") }, "修改地址"),
       h("button", { class: "btn-text", onclick: () => setRelayEnabled(r, !r.enabled) }, r.enabled ? "停用" : "启用"),
       h("button", { class: "btn-text danger", onclick: () => deleteRelay(r) }, "删除"),
     ];
-    let state = relayState(r);
-    if (!r.builtin && r.join_expires) state = h("div", null, state, h("span", { class: "cell-sub" }, "加入命令 " + fmtTime(r.join_expires) + " 前有效"));
+    const notes = [];
+    if (!r.builtin && r.join_expires) notes.push(h("span", { class: "cell-sub" }, "加入命令 " + fmtTime(r.join_expires) + " 前有效"));
+    if (!r.builtin && r.last_seen && !r.online) notes.push(h("span", { class: "cell-sub" }, "最后心跳 " + fmtAgo(r.last_seen)));
+    if (r.update_to) notes.push(h("span", { class: "cell-sub" }, `正在自动升级到 ${r.update_to}`));
+    if (r.update_error) notes.push(h("span", { class: "cell-warn", title: r.update_error }, "升级失败：" + r.update_error));
     return h("tr", null,
       h("td", null, r.name, sub.map((line) => h("span", { class: "cell-sub" }, line))),
-      h("td", null, state),
-      h("td", { class: "num" }, r.online ? String(r.clients) : "—"),
-      h("td", { class: "num", title: latTitle }, String(r.home_devices)),
-      h("td", { class: "num" }, fmtBytes(r.bytes)),
-      h("td", null, r.builtin ? "—" : r.last_seen ? fmtAgo(r.last_seen) : "从未"),
+      h("td", null, relayState(r), notes),
+      h("td", null, relayPorts(r)),
+      h("td", null, relayCert(r)),
+      h("td", { title: latTitle }, r.online ? `${r.clients} 个连接` : "—",
+        h("span", { class: "cell-sub" }, `${r.home_devices} 台设备常驻 · 已转发 ${fmtBytes(r.bytes)}`)),
       h("td", { class: "actions" }, actions));
   }));
 }
@@ -353,6 +380,8 @@ function renderRelays(d) {
 function showJoin(info, title) {
   $("#join-title").textContent = title;
   $("#join-cmd").textContent = info.command;
+  const r = info.relay;
+  $("#join-ports").textContent = `TCP ${r.port}` + (r.stun_port ? ` 和 UDP ${r.stun_port}` : "");
   $("#join-expires").textContent = `命令只能使用一次，${fmtTime(info.expires)} 前有效。重新安装或换服务器时点"重新加入"生成新命令。`;
   $("#join-box").hidden = false;
   $("#join-box").scrollIntoView({ block: "nearest" });
@@ -371,7 +400,7 @@ $("#create-relay").addEventListener("submit", (e) => {
   e.preventDefault();
   const f = e.target;
   act(async () => {
-    const info = await api("POST", "/relays", { code: f.code.value, name: f.name.value, url: f.url.value });
+    const info = await api("POST", "/relays", { code: f.code.value, name: f.name.value, url: f.url.value, stun_port: Number(f.stun_port.value) });
     f.reset();
     showJoin(info, `节点 ${info.relay.name} 已添加，在节点服务器上运行加入命令`);
   });
@@ -392,16 +421,37 @@ async function relayJoin(r) {
   });
 }
 
-async function editRelay(r, field) {
-  const label = field === "name" ? "节点名称" : "节点地址";
-  const v = await ask({
-    title: field === "name" ? `重命名 ${r.name}` : `修改 ${r.name} 的地址`,
-    text: field === "url" ? "节点会在下次心跳（30 秒内）时改用新地址申请证书；客户端会按新地址重连。" : null,
-    ok: "保存", input: { label, value: r[field] },
-  });
-  if (v == null) return;
-  act(() => api("PATCH", `/relays/${r.id}`, { [field]: v }), "已保存");
+let editingRelay = null;
+
+function editRelay(r) {
+  editingRelay = r;
+  const dlg = $("#relay-dialog");
+  const f = $("#relay-form");
+  $("#relay-dialog-title").textContent = `编辑 ${r.name}`;
+  $("#relay-dialog-error").textContent = "";
+  f.name.value = r.name;
+  f.url.value = r.url;
+  f.stun_port.value = r.stun_port;
+  dlg.returnValue = "";
+  dlg.showModal();
+  f.name.focus();
 }
+
+$("#relay-cancel").addEventListener("click", () => $("#relay-dialog").close());
+
+$("#relay-form").addEventListener("submit", async (e) => {
+  const dlg = $("#relay-dialog");
+  e.preventDefault(); // 保存成功后才关闭
+  const f = e.target;
+  try {
+    await api("PATCH", `/relays/${editingRelay.id}`, { name: f.name.value, url: f.url.value, stun_port: Number(f.stun_port.value) });
+    dlg.close("ok");
+    toast("已保存");
+    refresh();
+  } catch (err) {
+    if (!(err instanceof AuthError)) $("#relay-dialog-error").textContent = err.message;
+  }
+});
 
 async function setRelayEnabled(r, enabled) {
   if (!enabled) {

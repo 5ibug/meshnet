@@ -11,9 +11,11 @@ import (
 	"log"
 	"net"
 	"net/netip"
+	"net/url"
 	"os"
 	"runtime"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -314,7 +316,7 @@ func Run(ctx context.Context, o Options) error {
 		return err
 	}
 
-	e := &engine{opts: &o, wg: wg, ms: ms, rc: rc, dns: dns, sub: sub, tunName: tunName, reportNow: reportNow,
+	e := &engine{opts: &o, wg: wg, ms: ms, rc: rc, runCtx: ctx, dns: dns, sub: sub, tunName: tunName, reportNow: reportNow,
 		peers: map[key.Public]peerConf{}, osRoutes: map[netip.Prefix]bool{}}
 	e.status.st, e.status.version, e.status.started = st, o.Version, time.Now()
 	e.prefs.advertise, e.prefs.accept = st.AdvertiseRoutes, !st.NoAcceptRoutes
@@ -373,6 +375,7 @@ type engine struct {
 	wg     *device.Device
 	ms     *magicsock.Conn
 	rc     *relay.Manager
+	runCtx context.Context // 引擎运行期间的 ctx（apply 中启动后台任务用）
 	dns    *magicDNS
 	status statusSource
 	peers  map[key.Public]peerConf
@@ -502,6 +505,22 @@ func (e *engine) netmonLoop(ctx context.Context, rc *relay.Manager) {
 	}
 }
 
+// relaySTUNServers 返回中继节点提供的 STUN 服务器（host:port）。
+func relaySTUNServers(regions []protocol.RelayRegion) []string {
+	var out []string
+	for _, r := range regions {
+		if r.STUNPort <= 0 || r.URL == "" {
+			continue
+		}
+		u, err := url.Parse(r.URL)
+		if err != nil || u.Hostname() == "" {
+			continue
+		}
+		out = append(out, net.JoinHostPort(u.Hostname(), strconv.Itoa(r.STUNPort)))
+	}
+	return out
+}
+
 func natName(s string) string {
 	switch s {
 	case "none":
@@ -571,6 +590,9 @@ func (e *engine) apply(nm *protocol.NetMap) error {
 	e.peers = want
 	e.lastNM = nm
 	e.rc.SetNetMap(nm.Relays, nm.Peers)
+	if e.ms.SetExtraSTUN(relaySTUNServers(nm.Relays)) && e.runCtx != nil {
+		go e.ms.UpdateEndpoints(e.runCtx)
+	}
 	e.routeNotes = notes
 	e.sub.setPrefixes(nm.Self.Routes, nm.Self.IP)
 	e.syncOSRoutes(accepted)

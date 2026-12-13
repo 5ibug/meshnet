@@ -121,6 +121,7 @@ type Conn struct {
 	observed    map[netip.AddrPort]time.Time // 对端 Pong 告诉我们的"本机公网地址"
 	boundIf     int                          // 绑定的物理网卡（0 表示未绑定）
 	stunPending map[stun.TxID]chan netip.AddrPort
+	extraSTUN   []string        // 中继节点提供的 STUN 服务器（随网络地图更新）
 	pm          *portmap.Client // 端口映射（未启用时为 nil）
 	pmEP        netip.AddrPort  // 端口映射得到的公网地址
 	pmDesc      string
@@ -846,8 +847,11 @@ func (c *Conn) UpdateEndpoints(ctx context.Context) bool {
 		}
 	}()
 	var mapped4, mapped6 []netip.AddrPort
-	if !c.opts.DisableSTUN && len(c.opts.STUNServers) > 0 {
-		mapped4, mapped6 = c.stunProbe(ctx, resolver, c.opts.STUNServers)
+	c.mu.Lock()
+	servers := slices.Concat(c.extraSTUN, c.opts.STUNServers)
+	c.mu.Unlock()
+	if !c.opts.DisableSTUN && len(servers) > 0 {
+		mapped4, mapped6 = c.stunProbe(ctx, resolver, servers)
 	}
 	<-pmDone
 	nat := classifyNAT(mapped4, local)
@@ -985,6 +989,18 @@ func (c *Conn) handleSTUN(b []byte) {
 		default:
 		}
 	}
+}
+
+// SetExtraSTUN 设置额外的 STUN 服务器（中继节点提供的），与内置列表一起使用。
+// 返回 true 表示列表有变化（调用方可以重新探测公网地址）。
+func (c *Conn) SetExtraSTUN(servers []string) bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if slices.Equal(c.extraSTUN, servers) {
+		return false
+	}
+	c.extraSTUN = slices.Clone(servers)
+	return true
 }
 
 // stunProbe 并发地分别经 IPv4、IPv6 询问多个 STUN 服务器，返回各自看到的映射地址。

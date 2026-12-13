@@ -39,6 +39,7 @@ type Client struct {
 	logf      func(string, ...any)
 	recv      chan Packet
 	onChange  func() // 连接建立 / 断开时调用（可为 nil）
+	pin       string // 不为空时只信任该公钥指纹的证书（独立中继节点的自签证书）
 
 	mu        sync.Mutex // 保护 conn 与写操作
 	conn      net.Conn
@@ -210,11 +211,16 @@ func (c *Client) dial(ctx context.Context) (net.Conn, *bufio.Reader, error) {
 	switch u.Scheme {
 	case "https":
 		// 与控制面 HTTP 请求使用相同的 TLS 配置（默认即系统根证书）
-		tc := &tls.Config{}
-		if t, ok := http.DefaultTransport.(*http.Transport); ok && t.TLSClientConfig != nil {
-			tc = t.TLSClientConfig.Clone()
+		var tc *tls.Config
+		if c.pin != "" {
+			tc = PinnedTLSConfig(u.Hostname(), c.pin)
+		} else {
+			tc = &tls.Config{}
+			if t, ok := http.DefaultTransport.(*http.Transport); ok && t.TLSClientConfig != nil {
+				tc = t.TLSClientConfig.Clone()
+			}
+			tc.ServerName = u.Hostname()
 		}
-		tc.ServerName = u.Hostname()
 		tc.NextProtos = []string{"http/1.1"} // 连接要被接管，必须是 HTTP/1.1
 		conn, err = (&tls.Dialer{NetDialer: d, Config: tc}).DialContext(ctx, "tcp", host)
 	case "http":

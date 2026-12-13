@@ -228,6 +228,9 @@ td.actions .btn-text + .btn-text { margin-left: 10px; }
 
 /* 中继节点 */
 .create-user .relay-url-field { flex: 2 1 280px; }
+.create-user .relay-port-field { flex: 0 1 130px; }
+.cell-warn { display: block; font-size: 12px; color: var(--danger); }
+.pin { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 11.5px; }
 .relay-warn { margin: 0 0 16px; border-left: 3px solid var(--relay); color: var(--ink-2); }
 .join-box { margin-bottom: 16px; border-left: 3px solid var(--ink); }
 .join-box h3 { margin: 0 0 4px; font-size: 15px; }

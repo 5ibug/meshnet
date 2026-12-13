@@ -1,12 +1,17 @@
 package relay
 
 import (
+	"context"
 	"crypto/ed25519"
 	"crypto/rand"
 	"encoding/base64"
+	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/5ibug/meshnet/internal/protocol"
 )
 
 func TestTicket(t *testing.T) {
@@ -68,5 +73,30 @@ func TestChooseHome(t *testing.T) {
 		if got := chooseHome(c.cur, c.lat); got != c.want {
 			t.Errorf("#%d chooseHome(%d, %v) = %d，期望 %d", i, c.cur, c.lat, got, c.want)
 		}
+	}
+}
+
+// 测速请求也按指纹校验证书：指纹对就能测，不对就失败。
+func TestProbePinned(t *testing.T) {
+	ts := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != protocol.RelayProbePath {
+			http.NotFound(w, r)
+			return
+		}
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	defer ts.Close()
+	m := NewManager(ManagerOptions{ServerURL: "http://unused"})
+	pin := CertPin(ts.Certificate())
+	d, err := m.probe(context.Background(), ts.URL, pin)
+	if err != nil || d <= 0 {
+		t.Fatalf("指纹正确时测速失败: %v %v", d, err)
+	}
+	if _, err := m.probe(context.Background(), ts.URL, PinPrefix+"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="); err == nil {
+		t.Fatal("指纹错误时测速不应成功")
+	}
+	// 没有指纹时按系统根证书校验：测试证书不受信任
+	if _, err := m.probe(context.Background(), ts.URL, ""); err == nil {
+		t.Fatal("不受信任的证书不应通过")
 	}
 }
