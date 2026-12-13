@@ -30,18 +30,20 @@
 
 | 安装包 | 内容 |
 |---|---|
-| `MeshNet-macos.zip` | macOS 桌面客户端 `MeshNet.app`（Intel 与 Apple 芯片通用，内含命令行 `meshnet`） |
+| `MeshNet-macos.dmg` | macOS 安装镜像：打开后把 `MeshNet.app` 拖到“应用程序”（Intel 与 Apple 芯片通用，内含命令行 `meshnet`） |
+| `MeshNet-macos.zip` | 同一个 `MeshNet.app` 的压缩包，供客户端自动更新使用 |
 | `meshnet-windows-amd64.zip` / `-arm64.zip` | Windows 桌面客户端 `meshnet-gui.exe`、命令行 `meshnet.exe`、`wintun.dll` |
 | `meshnet-linux-amd64.tar.gz` / `-arm64.tar.gz` | Linux 命令行（含终端界面） |
 | `meshnet-server.tar.gz` | 服务端 `meshcontrol`（Linux amd64 / arm64）和一键安装脚本 |
 
-macOS 版没有经过 Apple 公证，第一次打开时需要右键 → 打开。Windows 桌面客户端需要 WebView2 运行时（Windows 10 / 11 一般已自带）。
+macOS 版没有经过 Apple 公证，第一次打开（以及手动安装每个新版本后第一次打开）时系统会拦截：到“系统设置 → 隐私与安全性”点“仍要打开”。用客户端内的“立即安装”更新不会被拦截。Windows 桌面客户端需要 WebView2 运行时（Windows 10 / 11 一般已自带）。
 
 ## 使用
 
 ### 桌面客户端
 
-1. macOS 把 `MeshNet.app` 拖进“应用程序”后打开；Windows 解压后双击 `meshnet-gui.exe`。
+1. macOS 打开 `MeshNet-macos.dmg`，把 MeshNet 拖到右边的“应用程序”后打开；Windows 解压后双击 `meshnet-gui.exe`。
+   手动安装新版本时，先在菜单栏退出 MeshNet，再拖进去选择“替换”。新版本打开后发现后台服务还是旧版本，会自动更新后台服务（输入一次管理员密码）。
 2. 第一次打开时点“安装并启动后台服务”，输入管理员密码（Windows 为 UAC 确认）。后台服务负责创建虚拟网卡，开机自动启动。
 3. 点“在浏览器中登录”，在网页上登录账号、核对授权码后批准本设备。
 
@@ -166,13 +168,13 @@ sudo MESH_ADMIN=你的用户名 bash install-server.sh --cdn mesh.example.com 80
 
    GitHub Actions 会自动编译全部安装包，并创建带 `SHA256SUMS` 的 Release。也可以在 macOS 上运行 `./build.sh` 本地打包。
 
-2. 在管理后台“版本”页创建同名版本，填写更新说明（每行一条），为各平台上传安装包（或填写 Release 里的下载地址作为外部地址），然后发布。勾选“重要更新”时客户端不能跳过这个版本。
+2. 在管理后台“版本”页创建同名版本，填写更新说明（每行一条），为各平台上传安装包（或填写 Release 里的下载地址作为外部地址），然后发布。macOS 要上传两个文件：“macOS 安装镜像”上传 `.dmg`（首页下载用），“macOS 压缩包”上传 `.zip`（客户端自动更新用）。勾选“重要更新”时客户端不能跳过这个版本。
 
 3. 发布后首页立即显示新版本；客户端最多 6 小时检查一次，桌面客户端会弹出更新对话框，`meshnet status` / `meshnet tui` 会提示。开启了自动更新（`meshnet set --auto-update=true` 或桌面客户端底部的“自动更新”）的设备会自动下载安装。
 
    自动安装要求安装包是 `build.sh` 打出的 `.zip` / `.tar.gz`，并带有 SHA-256：上传的文件自动计算，使用外部下载链接时需要同时填写 SHA-256。后台服务替换程序后退出，由 systemd / launchd / Windows 服务管理器重新启动；桌面客户端替换自身后重新打开。
 
-公开接口：`GET /api/release/latest?platform=darwin-arm64`（检查更新）、`GET /api/releases`（版本列表）、`GET /download/latest/<平台>`（跳转到最新安装包；平台为 `darwin`、`windows-amd64`、`windows-arm64`、`linux-amd64`、`linux-arm64`）。
+公开接口：`GET /api/release/latest?platform=darwin-arm64`（检查更新）、`GET /api/releases`（版本列表）、`GET /download/latest/<平台>`（跳转到最新安装包；平台为 `darwin-dmg`、`darwin`、`windows-amd64`、`windows-arm64`、`linux-amd64`、`linux-arm64`）。
 
 ## 从源码编译
 
@@ -217,6 +219,7 @@ go test -race ./...
 | `internal/stun` | STUN 客户端 |
 | `internal/tui` | 终端界面 |
 | `internal/update` | 版本比较与更新检查 |
+| `tools/mkdmg` | 打包用：生成 macOS 拖拽安装镜像（背景图、图标位置、Finder 窗口设置） |
 | `internal/e2e` | 端到端测试 |
 
 ## P2P 直连如何工作

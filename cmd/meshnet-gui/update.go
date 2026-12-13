@@ -36,8 +36,9 @@ type updater struct {
 	shown     map[string]bool // 本次运行中已经弹出过窗口的版本
 	wake      chan struct{}
 
-	installing bool   // 正在下载安装
-	autoFailed string // 自动安装失败过的版本（不再自动重试）
+	installing  bool   // 正在下载安装
+	autoFailed  string // 自动安装失败过的版本（不再自动重试）
+	svcPrompted string // 见 guiConfig.SvcPrompted
 }
 
 // manualError 表示无法自动安装，只能打开下载页手动安装（如没有权限写入程序所在目录）。
@@ -48,6 +49,8 @@ func (e manualError) Error() string { return string(e) }
 
 type guiConfig struct {
 	SkipVersion string `json:"skip_version,omitempty"`
+	// SvcPrompted 是已经自动提示过更新后台服务的窗口程序版本（每个版本只自动提示一次）
+	SvcPrompted string `json:"svc_prompted,omitempty"`
 }
 
 func configPath() string {
@@ -65,6 +68,7 @@ func newUpdater(g *gui) *updater {
 			var c guiConfig
 			if json.Unmarshal(b, &c) == nil {
 				u.skip = c.SkipVersion
+				u.svcPrompted = c.SvcPrompted
 			}
 		}
 	}
@@ -77,7 +81,7 @@ func (u *updater) saveConfig() {
 		return
 	}
 	u.mu.Lock()
-	b, _ := json.MarshalIndent(guiConfig{SkipVersion: u.skip}, "", "  ")
+	b, _ := json.MarshalIndent(guiConfig{SkipVersion: u.skip, SvcPrompted: u.svcPrompted}, "", "  ")
 	u.mu.Unlock()
 	os.MkdirAll(filepath.Dir(p), 0o755)
 	if err := os.WriteFile(p, b, 0o644); err != nil {
@@ -253,7 +257,27 @@ func (u *updater) download() error {
 	if link == "" {
 		link = info.PageURL
 	}
+	if runtime.GOOS == "darwin" {
+		// 手动安装用拖拽安装镜像（自动更新用的是 zip）；服务器没有镜像时仍下载 zip
+		if dmg := u.server() + "/download/latest/darwin-dmg"; downloadExists(dmg) {
+			link = dmg
+		}
+	}
 	return u.g.app.Browser.OpenURL(link)
+}
+
+// downloadExists 判断下载地址是否可用（服务器对 /download/latest/… 回复跳转）。
+func downloadExists(link string) bool {
+	c := &http.Client{
+		Timeout:       5 * time.Second,
+		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+	}
+	resp, err := c.Head(link)
+	if err != nil {
+		return false
+	}
+	resp.Body.Close()
+	return resp.StatusCode == http.StatusFound || resp.StatusCode == http.StatusOK
 }
 
 func (u *updater) routes(mux *http.ServeMux) {

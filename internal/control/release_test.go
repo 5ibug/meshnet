@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -77,6 +78,9 @@ func TestReleases(t *testing.T) {
 	if code := upload("0.2.0", "darwin", "MeshNet-macos.zip", "mac-bits", true); code != 200 {
 		t.Fatalf("上传失败 %d", code)
 	}
+	if code := upload("0.2.0", "darwin-dmg", "MeshNet-macos.dmg", "dmg-bits", true); code != 200 {
+		t.Fatalf("上传安装镜像失败 %d", code)
+	}
 	if code, _ := a.do("PUT", "/admin/api/releases/0.2.0/files/windows-amd64", map[string]any{"url": "https://cdn.example.com/meshnet-windows-amd64.zip"}, true); code != 200 {
 		t.Fatalf("登记外部地址失败 %d", code)
 	}
@@ -94,11 +98,39 @@ func TestReleases(t *testing.T) {
 	if err != nil || info == nil || info.Version != "0.2.0" || info.Notes != "第一版" || !strings.HasPrefix(info.PageURL, ts.URL) {
 		t.Fatalf("最新版本信息不对: %+v %v", info, err)
 	}
-	res, err := http.Get(ts.URL + "/api/release/latest?platform=darwin-arm64")
+	// mac 客户端检查更新拿到的是 zip（自动更新要解压它），不是网页下载用的安装镜像
+	for _, p := range []string{"darwin-arm64", "darwin-amd64"} {
+		res, err := http.Get(ts.URL + "/api/release/latest?platform=" + p)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var li update.Info
+		json.NewDecoder(res.Body).Decode(&li)
+		res.Body.Close()
+		if li.FileName != "MeshNet-macos.zip" {
+			t.Fatalf("%s 的更新包 = %q，应为 zip", p, li.FileName)
+		}
+	}
+	res, err := http.Get(ts.URL + "/download/latest/darwin-dmg")
 	if err != nil {
 		t.Fatal(err)
 	}
+	if b, _ := io.ReadAll(res.Body); res.StatusCode != 200 || string(b) != "dmg-bits" {
+		t.Fatalf("安装镜像下载不对: %d %q", res.StatusCode, b)
+	}
 	res.Body.Close()
+	res, err = http.Get(ts.URL + "/api/releases")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var pub struct {
+		Releases []publicRelease `json:"releases"`
+	}
+	json.NewDecoder(res.Body).Decode(&pub)
+	res.Body.Close()
+	if len(pub.Releases) != 1 || len(pub.Releases[0].Files) < 2 || pub.Releases[0].Files[0].Platform != "darwin-dmg" || pub.Releases[0].Files[1].Platform != "darwin" {
+		t.Fatalf("首页的安装包顺序不对: %+v", pub.Releases)
+	}
 	if got, _ := update.Check(context.Background(), ts.URL, "0.2.0"); got != nil {
 		t.Fatalf("同版本不应提示更新")
 	}
@@ -138,7 +170,7 @@ func TestReleases(t *testing.T) {
 	srv2.mu.Lock()
 	rel := srv2.latestLocked()
 	srv2.mu.Unlock()
-	if rel == nil || rel.Version != "0.2.0" || len(rel.Files) != 2 {
+	if rel == nil || rel.Version != "0.2.0" || len(rel.Files) != 3 {
 		t.Fatalf("重启后版本记录丢失: %+v", rel)
 	}
 

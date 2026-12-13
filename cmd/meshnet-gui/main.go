@@ -171,6 +171,7 @@ func (g *gui) poll() {
 	for {
 		st, err := g.fetch()
 		g.updateTray(st, err)
+		g.syncService(st)
 		time.Sleep(2 * time.Second)
 	}
 }

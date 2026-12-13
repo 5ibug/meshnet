@@ -50,7 +50,7 @@ async function detectPlatform() {
   else if (/Windows/.test(ua)) os = "windows";
   else if (/Linux/.test(ua) && !/Android/.test(ua)) os = "linux";
   if (!os) return [];
-  if (os === "darwin") return ["darwin"];
+  if (os === "darwin") return ["darwin-dmg", "darwin"]; // 优先拖拽安装镜像，旧版本只有 zip
   let arch = "amd64";
   try {
     if (navigator.userAgentData && navigator.userAgentData.getHighEntropyValues) {
@@ -64,6 +64,7 @@ async function detectPlatform() {
 }
 
 const SHORT = {
+  "darwin-dmg": "macOS",
   "darwin": "macOS",
   "windows-amd64": "Windows",
   "windows-arm64": "Windows ARM",
@@ -120,11 +121,12 @@ function renderHero(latest, mine) {
     btn.textContent = `下载 ${SHORT[mine.platform] || mine.label} 版`;
     btn.href = mine.url;
     btn.setAttribute("rel", "noopener");
-    const others = [...new Set(latest.files.filter((f) => f !== mine).map((f) => SHORT[f.platform].replace(/ ARM$/, "")))];
+    const os = (f) => (SHORT[f.platform] || f.label).replace(/ ARM$/, "");
+    const others = [...new Set(latest.files.map(os))].filter((x) => x !== os(mine));
     note.textContent = `版本 ${latest.version}${mine.size ? "，" + fmtBytes(mine.size) : ""}。` +
       (others.length ? `也有 ${others.join("、")} 版。` : "");
   } else {
-    note.textContent = `最新版本 ${latest.version}，支持 ${[...new Set(latest.files.map((f) => SHORT[f.platform].replace(/ ARM$/, "")))].join("、")}。`;
+    note.textContent = `最新版本 ${latest.version}，支持 ${[...new Set(latest.files.map((f) => (SHORT[f.platform] || f.label).replace(/ ARM$/, "")))].join("、")}。`;
   }
 }
 

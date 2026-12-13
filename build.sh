@@ -6,7 +6,8 @@
 #
 # 产物：
 #   dist/meshnet-server.tar.gz               Linux 服务端（amd64/arm64）+ 中继节点程序 + 安装脚本
-#   dist/MeshNet-macos.zip                   macOS 桌面客户端 MeshNet.app（托盘 + 窗口，内含命令行 meshnet）
+#   dist/MeshNet-macos.dmg                   macOS 安装镜像：打开后把 MeshNet.app 拖进“应用程序”（网页下载用）
+#   dist/MeshNet-macos.zip                   macOS 桌面客户端 MeshNet.app 的压缩包（客户端自动更新用）
 #   dist/macos/meshnet, meshprobe            macOS 命令行（Intel + Apple 芯片通用）
 #   dist/meshnet-windows-{amd64,arm64}.zip   Windows：meshnet-gui.exe 桌面程序 + meshnet.exe + wintun.dll + MeshNet.bat
 #   dist/meshnet-linux-{amd64,arm64}.tar.gz  Linux 命令行（含终端界面 meshnet tui）
@@ -108,7 +109,10 @@ if want macos; then
   iconutil -c icns -o "$app/Contents/Resources/MeshNet.icns" dist/.tmp/MeshNet.iconset
   sed "s/__VERSION__/${VERSION}/g" deploy/macos/Info.plist > "$app/Contents/Info.plist"
   codesign --force --deep -s - "$app" 2>/dev/null || echo "（跳过临时签名）"
+  # zip 供客户端自动更新；dmg 是网页下载用的拖拽安装镜像
   (cd dist/macos && rm -f ../MeshNet-macos.zip && ditto -c -k --keepParent MeshNet.app ../MeshNet-macos.zip)
+  echo "==> macOS 安装镜像 MeshNet-macos.dmg"
+  go run ./tools/mkdmg -app "$app" -out dist/MeshNet-macos.dmg
 fi
 
 if want windows; then
@@ -135,4 +139,4 @@ fi
 
 rm -rf dist/.tmp
 echo "==> 完成（版本 ${VERSION}）"
-ls -lh dist/*.tar.gz dist/*.zip 2>/dev/null || true
+ls -lh dist/*.tar.gz dist/*.zip dist/*.dmg 2>/dev/null || true

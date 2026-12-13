@@ -23,8 +23,11 @@ import (
 // 安装包保存在 Options.ReleaseDir/<版本号>/<文件名>，经 /download/<版本号>/<文件名> 下载。
 
 // platforms 是支持的安装包平台（顺序即首页、后台的展示顺序）。
+// darwin-dmg 是 macOS 的拖拽安装镜像，只用于网页下载：客户端检查更新时按 darwin-arm64 等平台
+// 请求，fileFor 会回落到 darwin 的 zip（应用内自动更新、后台服务自更新都解压 zip）。
 var platforms = []struct{ ID, Name string }{
-	{"darwin", "macOS（Intel 与 Apple 芯片通用）"},
+	{"darwin-dmg", "macOS 安装镜像（Intel 与 Apple 芯片通用）"},
+	{"darwin", "macOS 压缩包（Intel 与 Apple 芯片通用，客户端自动更新用）"},
 	{"windows-amd64", "Windows x64"},
 	{"windows-arm64", "Windows ARM64"},
 	{"linux-amd64", "Linux x86_64"},

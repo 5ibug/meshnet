@@ -282,7 +282,7 @@ function cmpVer(a, b) {
 }
 
 const HOW = {
-  darwin: "下载后解压，把 MeshNet.app 拖进“应用程序”替换旧版本，再重新打开。打开后窗口会提示更新后台服务。",
+  darwin: "下载后打开安装镜像，先在菜单栏退出 MeshNet，再把 MeshNet 拖到“应用程序”并选择“替换”，然后打开新版本。新版本会自动更新后台服务（需要输入一次管理员密码）。",
   windows: "下载后解压，先在托盘菜单里退出 MeshNet，用新文件覆盖旧文件夹，再打开 meshnet-gui.exe。打开后窗口会提示更新后台服务。",
   linux: "下载后解压，在终端运行 sudo ./meshnet install 完成更新。",
 };
