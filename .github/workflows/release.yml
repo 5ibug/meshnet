@@ -72,9 +72,24 @@ jobs:
             dist/MeshNet-macos.dmg
           if-no-files-found: error
 
+  # 发布前在真实 Windows 上跑一遍安装、服务启动、覆盖安装和卸载
+  install-windows:
+    name: Windows 安装测试
+    needs: build-linux
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          name: dist-linux
+          path: dist
+      - name: 静默安装、覆盖安装、卸载
+        shell: pwsh
+        run: deploy/windows/install-test.ps1 -Setup dist/MeshNet-Setup-windows-amd64.exe
+
   release:
     name: 创建 Release
-    needs: [version, build-linux, build-macos]
+    needs: [version, build-linux, build-macos, install-windows]
     runs-on: ubuntu-latest
     permissions:
       contents: write

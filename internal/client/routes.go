@@ -1,6 +1,8 @@
 package client
 
 import (
+	"errors"
+	"fmt"
 	"net"
 	"net/netip"
 	"slices"
@@ -125,9 +127,10 @@ func localPrefixes(tunName string) []netip.Prefix {
 }
 
 // syncOSRoutes 让系统路由表中经虚拟网卡的子网路由与 accepted 一致（测试中使用用户态网卡时不修改系统路由）。
-func (e *engine) syncOSRoutes(accepted map[key.Public][]netip.Prefix) {
+// 添加失败的网段不记为已添加，返回错误；调用方稍后重新 apply 时会再次尝试。
+func (e *engine) syncOSRoutes(accepted map[key.Public][]netip.Prefix) error {
 	if e.opts.MakeTUN != nil {
-		return
+		return nil
 	}
 	want := map[netip.Prefix]bool{}
 	for _, rs := range accepted {
@@ -145,15 +148,17 @@ func (e *engine) syncOSRoutes(accepted map[key.Public][]netip.Prefix) {
 			delete(e.osRoutes, r)
 		}
 	}
+	var failed []error
 	for r := range want {
 		if e.osRoutes[r] {
 			continue
 		}
 		if err := addOSRoute(e.tunName, r); err != nil {
-			e.opts.logf("添加子网路由 %v 失败: %v", r, err)
+			failed = append(failed, fmt.Errorf("添加子网路由 %v 失败: %w", r, err))
 			continue
 		}
 		e.osRoutes[r] = true
 		e.opts.logf("子网路由：经虚拟网络访问 %v", r)
 	}
+	return errors.Join(failed...)
 }

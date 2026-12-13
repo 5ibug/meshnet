@@ -43,3 +43,39 @@ jobs:
           go-version-file: go.mod
       - run: go vet ./cmd/meshnet-gui
       - run: go test ./cmd/meshnet-gui
+
+  setup-windows:
+    name: 构建 Windows 安装程序
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+      - run: ./build.sh windows
+      - uses: actions/upload-artifact@v7
+        with:
+          name: setup-windows
+          path: dist/MeshNet-Setup-windows-amd64.exe
+          if-no-files-found: error
+          retention-days: 3
+
+  install-windows:
+    name: 安装 / 服务 / 卸载（Windows）
+    needs: setup-windows
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+      # Windows 上才会编译的代码（安装程序、服务、自动更新）在真实系统上跑一遍单元测试
+      - name: go test
+        run: go test ./cmd/meshnet-setup ./internal/update ./internal/client
+      - uses: actions/download-artifact@v8
+        with:
+          name: setup-windows
+          path: dist
+      - name: 静默安装、覆盖安装、卸载
+        shell: pwsh
+        run: deploy/windows/install-test.ps1 -Setup dist/MeshNet-Setup-windows-amd64.exe

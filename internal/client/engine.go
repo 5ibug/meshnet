@@ -241,8 +241,10 @@ func Run(ctx context.Context, o Options) error {
 	sub := newSubnetForwarder(o.MTU, o.SubnetDial, o.logf)
 	defer sub.close()
 	tdev = wrapSubnet(tdev, sub, o.MTU)
+	var dnsErr string
 	if o.MakeTUN == nil && !o.DisableMagicDNS {
 		if undo, err := configureDNS(tunName, dns.ip, dns.suffix); err != nil {
+			dnsErr = err.Error()
 			o.logf("MagicDNS 未启用: %v", err)
 		} else {
 			defer undo()
@@ -318,10 +320,17 @@ func Run(ctx context.Context, o Options) error {
 
 	e := &engine{opts: &o, wg: wg, ms: ms, rc: rc, runCtx: ctx, dns: dns, sub: sub, tunName: tunName, reportNow: reportNow,
 		peers: map[key.Public]peerConf{}, osRoutes: map[netip.Prefix]bool{}}
-	e.status.st, e.status.version, e.status.started = st, o.Version, time.Now()
+	e.status.st, e.status.version, e.status.started, e.status.dnsErr = st, o.Version, time.Now(), dnsErr
 	e.prefs.advertise, e.prefs.accept = st.AdvertiseRoutes, !st.NoAcceptRoutes
+	// 网络地图长轮询中重试应用失败的配置（见下方循环）
+	var retry applyRetry
 	if err := e.apply(nm); err != nil {
-		return err
+		if !errors.Is(err, errPartialApply) {
+			return err
+		}
+		// 个别系统设置（如子网路由）没生效不影响连接，稍后重试
+		wait := retry.failed(nm, time.Now())
+		o.logf("网络配置未完全生效: %v，%v 后重试", err, wait)
 	}
 	if o.onEngine != nil {
 		o.onEngine(e)
@@ -331,14 +340,30 @@ func Run(ctx context.Context, o Options) error {
 	go e.reportLoop(ctx, st, reportNow)
 	go e.netmonLoop(ctx, rc)
 
-	// 网络地图长轮询
+	// 网络地图长轮询。应用失败（如系统路由没加上）时按退避间隔重试同一份配置，期间照常接收新配置。
 	since := nm.Version
 	for {
-		// 每次长轮询用独立的 ctx：网络变化时取消它，立即用新连接重新请求
+		if pending := retry.due(time.Now()); pending != nil {
+			if err := e.apply(pending); err != nil {
+				wait := retry.failed(pending, time.Now())
+				o.logf("网络配置仍未完全生效: %v，%v 后重试", err, wait)
+			} else {
+				retry.succeeded()
+				o.logf("网络配置已全部生效")
+			}
+		}
+		// 每次长轮询用独立的 ctx：网络变化时取消它，立即用新连接重新请求；有待重试的配置时到点也取消
 		pollCtx, pollCancel := context.WithCancel(ctx)
 		e.setPollCancel(pollCancel)
+		var retryTimer *time.Timer
+		if at, ok := retry.at(); ok {
+			retryTimer = time.AfterFunc(time.Until(at), pollCancel)
+		}
 		nm, err := FetchNetMap(pollCtx, st.Server, st.Token, since)
 		interrupted := pollCtx.Err() != nil
+		if retryTimer != nil {
+			retryTimer.Stop()
+		}
 		pollCancel()
 		if interrupted && ctx.Err() == nil {
 			continue
@@ -365,10 +390,44 @@ func Run(ctx context.Context, o Options) error {
 		}
 		since = nm.Version
 		if err := e.apply(nm); err != nil {
-			o.logf("应用网络配置失败: %v", err)
+			wait := retry.failed(nm, time.Now())
+			o.logf("应用网络配置失败: %v，%v 后重试", err, wait)
+		} else {
+			retry.succeeded()
 		}
 	}
 }
+
+// applyRetry 记录应用失败、等待重试的网络地图。重试间隔从 5 秒起翻倍，最长 5 分钟；收到新的网络地图后改为重试新的那份。
+type applyRetry struct {
+	pending *protocol.NetMap
+	wait    time.Duration
+	next    time.Time
+}
+
+const (
+	applyRetryMin = 5 * time.Second
+	applyRetryMax = 5 * time.Minute
+)
+
+func (r *applyRetry) failed(nm *protocol.NetMap, now time.Time) time.Duration {
+	r.pending = nm
+	r.wait = min(max(r.wait*2, applyRetryMin), applyRetryMax)
+	r.next = now.Add(r.wait)
+	return r.wait
+}
+
+func (r *applyRetry) succeeded() { *r = applyRetry{} }
+
+// due 返回到了重试时间的网络地图，没有时返回 nil。
+func (r *applyRetry) due(now time.Time) *protocol.NetMap {
+	if r.pending == nil || now.Before(r.next) {
+		return nil
+	}
+	return r.pending
+}
+
+func (r *applyRetry) at() (time.Time, bool) { return r.next, r.pending != nil }
 
 type engine struct {
 	opts   *Options
@@ -548,7 +607,19 @@ type peerConf struct {
 }
 
 // apply 把网络地图增量地同步到 WireGuard 的对端列表。
+// apply 让 WireGuard、系统路由、MagicDNS 等与网络地图一致，并记录是否完全生效（状态和诊断中显示）。
 func (e *engine) apply(nm *protocol.NetMap) error {
+	err := e.applyOnce(nm)
+	e.status.mu.Lock()
+	e.status.applyErr = ""
+	if err != nil {
+		e.status.applyErr = err.Error()
+	}
+	e.status.mu.Unlock()
+	return err
+}
+
+func (e *engine) applyOnce(nm *protocol.NetMap) error {
 	e.applyMu.Lock()
 	defer e.applyMu.Unlock()
 	accepted, notes := e.acceptRoutes(nm)
@@ -595,7 +666,7 @@ func (e *engine) apply(nm *protocol.NetMap) error {
 	}
 	e.routeNotes = notes
 	e.sub.setPrefixes(nm.Self.Routes, nm.Self.IP)
-	e.syncOSRoutes(accepted)
+	routeErr := e.syncOSRoutes(accepted)
 	e.ms.SetPeers(nm.Peers)
 	e.dns.update(nm)
 	e.setNetMap(nm)
@@ -604,8 +675,14 @@ func (e *engine) apply(nm *protocol.NetMap) error {
 	if e.opts.OnNetMap != nil {
 		e.opts.OnNetMap(nm)
 	}
+	if routeErr != nil {
+		return fmt.Errorf("%w: %w", errPartialApply, routeErr)
+	}
 	return nil
 }
+
+// errPartialApply 表示 WireGuard 配置已更新，但有系统设置（如子网路由）没有生效。
+var errPartialApply = errors.New("部分网络配置没有生效")
 
 func randomSession() string {
 	b := make([]byte, 8)

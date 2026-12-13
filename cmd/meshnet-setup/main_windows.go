@@ -50,16 +50,22 @@ func main() {
 		fail(silent, title, err)
 	}
 	defer b.close()
+	// 静默模式（/S）：退出码 0 成功，1 失败，2 完成但有警告（如后台服务没有安装或移除），供脚本判断
 	if silent {
+		var res result
 		var err error
 		if b.mode == "uninstall" {
-			_, err = b.uninstall(func(string) {})
+			res, err = b.uninstall(func(string) {})
 			removeDirLater(b.dir)
 		} else {
-			_, err = b.install(installOptions{Desktop: true}, func(string) {})
+			res, err = b.install(installOptions{Desktop: true}, func(string) {})
 		}
 		if err != nil {
 			log.Fatal(err)
+		}
+		if len(res.Warnings) > 0 {
+			log.Print(strings.Join(res.Warnings, "\n"))
+			os.Exit(2)
 		}
 		return
 	}
