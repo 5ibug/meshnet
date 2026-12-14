@@ -48,6 +48,7 @@ async function detectPlatform() {
   let os = "";
   // iPadOS 的 Safari 默认伪装成 Mac：靠触摸点数区分
   if (/iPhone|iPad|iPod/.test(ua) || (/Macintosh/.test(ua) && navigator.maxTouchPoints > 1)) return ["ios"];
+  if (/Android/.test(ua)) return ["android"];
   if (/Mac OS X|Macintosh/.test(ua)) os = "darwin";
   else if (/Windows/.test(ua)) os = "windows";
   else if (/Linux/.test(ua) && !/Android/.test(ua)) os = "linux";
@@ -76,6 +77,7 @@ const SHORT = {
   "windows-arm64": "Windows ARM",
   "linux-amd64": "Linux",
   "linux-arm64": "Linux ARM",
+  "android": "Android",
   "ios": "iOS",
 };
 
@@ -109,6 +111,7 @@ function renderDownloads(latest, mine) {
       h("a", { class: "btn" + (isMine ? " btn-primary" : ""), href: f.url, rel: "noopener" }, "下载"));
   }));
 
+  $("#dl-android").hidden = !latest.files.some((f) => f.platform === "android");
   $("#dl-ios").hidden = !latest.files.some((f) => f.platform === "ios");
 
   const linux = mine?.platform.startsWith("linux") ? mine : latest.files.find((f) => f.platform === "linux-amd64") || latest.files.find((f) => f.platform.startsWith("linux"));
