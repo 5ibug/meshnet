@@ -80,6 +80,12 @@ func TestIdlePath(t *testing.T) {
 		t.Fatalf("空闲后状态 = %+v，期望 空闲的局域网直连", st)
 	}
 
+	// 对端上报的地址列表变了（不再包含空闲前的地址）：仍记得上次的直连
+	c.SetPeers([]protocol.Node{{NodeKey: k.Public(), Name: "w", Online: true, Endpoints: []netip.AddrPort{netip.MustParseAddrPort("203.0.113.7:9999")}}})
+	if st := c.PeerStatus()[0]; !st.Direct || !st.Idle || st.Addr != addr {
+		t.Fatalf("对端地址变化后状态 = %+v，期望 仍是空闲的局域网直连 %v", st, addr)
+	}
+
 	// 恢复通信超过探测超时仍未打通：改为中继
 	c.mu.Lock()
 	p.resumeAt = now.Add(-pingTimeout - time.Second)

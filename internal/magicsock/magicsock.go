@@ -367,12 +367,12 @@ func (c *Conn) SetPeers(nodes []protocol.Node) {
 		p.name = n.Name
 		eps := c.filterLocked(n.Endpoints)
 		if !slices.Equal(eps, p.endpoints) {
-			// 对端地址变了（例如换了网络）：有流量时立即重新探测
+			// 对端地址变了（例如换了网络）：有流量时立即重新探测。
+			// 空闲前的直连地址照样保留（显示"上次直连"）：对端上报的地址列表经常变动（STUN 端口、IPv6 临时地址、
+			// 偶尔取不到网卡地址），直连地址也可能本来就不在列表里（对端 Ping 过来时学到的）。
+			// 恢复通信时先探测它，失效的话 pingTimeout 后照常退回中继，同时全量探测已经因为地址变化重新开始。
 			p.endpoints = eps
 			p.lastFullPing, p.discoInterval = time.Time{}, 0
-			if p.idleAddr.IsValid() && !slices.Contains(eps, p.idleAddr) {
-				p.idleAddr, p.resumeAt = netip.AddrPort{}, time.Time{} // 空闲前的地址已不在对端的地址列表里
-			}
 		}
 	}
 	for k := range c.peers {
