@@ -285,7 +285,7 @@ function connectionInfo(d) {
   const links = d.peers.map((p) =>
     h("span", {
       class: "via " + (p.idle ? "idle" : p.direct ? "direct" : "relay"),
-      title: p.idle ? `一段时间没有流量，暂停探测。上次是${pathName(true, p.lan)}${p.addr ? " " + p.addr : ""}，有流量时立即恢复`
+      title: p.idle ? (p.direct ? `一段时间没有流量，暂停探测。上次是${pathName(true, p.lan)}${p.addr ? " " + p.addr : ""}，有流量时立即恢复` : "没有流量。通信时会自动尝试直连")
         : p.direct ? (p.addr || "点对点直连") + (p.lan ? "（同一局域网）" : "")
         : (p.addr ? `直连 ${p.addr} 丢包过多，暂走中继` : "未能打通直连，经服务器中继"),
     },
@@ -320,26 +320,26 @@ function linkPairs(devs) {
       let l = pairs.get(k);
       if (!l) pairs.set(k, l = { a, b, direct: false, active: false, lan: false, latency: 0, loss: 0, addr: "" });
       if (p.direct) l.direct = true;
-      if (p.direct && !p.idle) l.active = true;
+      if (!p.idle) l.active = true; // 任一方有流量（直连或中继）
       if (p.direct && p.lan) l.lan = true;
       if (p.latency_ms && (!l.latency || p.latency_ms < l.latency)) l.latency = p.latency_ms;
       l.loss = Math.max(l.loss, p.loss_pct || 0);
       if (p.addr && !l.addr) l.addr = p.addr;
     }
   }
-  for (const l of pairs.values()) l.idle = l.direct && !l.active;
+  for (const l of pairs.values()) l.idle = !l.active;
   return [...pairs.values()].sort((x, y) => (x.direct - y.direct) || x.a.name.localeCompare(y.a.name));
 }
 
 // pathName 是连接方式的名称：局域网直连、直连、中继；空闲（没有流量，暂停探测）时为「空闲」。
 function pathName(direct, lan, idle) {
-  if (direct && idle) return "空闲";
+  if (idle) return "空闲";
   return direct ? (lan ? "局域网直连" : "直连") : "中继";
 }
 
 // linkText 是一对设备连接状态的简短说明，例如「局域网直连，3 ms」「中继，丢包 8%」「空闲，上次局域网直连」。
 function linkText(l) {
-  if (l.idle) return "空闲，上次" + pathName(true, l.lan);
+  if (l.idle) return l.direct ? "空闲，上次" + pathName(true, l.lan) : "空闲";
   return [pathName(l.direct, l.lan),
     l.latency ? Math.round(l.latency) + " ms" : "",
     l.loss >= 1 ? `丢包 ${Math.round(l.loss)}%` : ""].filter(Boolean).join("，");
@@ -362,9 +362,16 @@ function drawTopology(svg, devs, links) {
   const n = devs.length;
   if (!n) return;
   const legend = svg.closest(".topo").querySelector(".legend");
+  // 直连（含空闲但直连过的）、中继（正在经中继通信）、空闲（没有流量也没直连过）
   const direct = links.filter((l) => l.direct).length;
+  const idle = links.filter((l) => !l.direct && l.idle).length;
   legend.querySelector(".count-direct").textContent = direct;
-  legend.querySelector(".count-relay").textContent = links.length - direct;
+  legend.querySelector(".count-relay").textContent = links.length - direct - idle;
+  const idleCount = legend.querySelector(".count-idle");
+  if (idleCount) {
+    idleCount.textContent = idle;
+    idleCount.closest("li").hidden = !idle;
+  }
   legend.querySelector(".count-offline").textContent = devs.filter((d) => !d.online).length;
 
   const compact = n <= 4;
@@ -402,7 +409,7 @@ function drawTopology(svg, devs, links) {
     const a = pos.get(l.a.id), b = pos.get(l.b.id);
     if (!a || !b) continue;
     const tip = `${l.a.name} ⇄ ${l.b.name}：${linkText(l)}`;
-    lines.append(s("line", { x1: a.x, y1: a.y, x2: b.x, y2: b.y, class: l.direct ? "link-direct" : "link-relay" },
+    lines.append(s("line", { x1: a.x, y1: a.y, x2: b.x, y2: b.y, class: l.direct ? "link-direct" : l.idle ? "link-idle" : "link-relay" },
       s("title", null, tip)));
     // 密集图只标注中继，避免大量延迟标签遮挡连线。
     if (n > 8 || (l.direct && (dense || (!l.latency && !l.idle)))) continue;
@@ -457,7 +464,7 @@ function renderLinkList(list, devs, links) {
       h("span", { class: "link-state" }, h("span", { class: "state" }, state),
         stats.map((stat) => h("span", { class: "num" }, stat))));
   });
-  if (links.some((l) => !l.direct)) {
+  if (links.some((l) => !l.direct && !l.idle)) {
     items.push(h("li", { class: "link-hint" }, icon("relays"),
       "经中继也能正常连接，速度和延迟受中继服务器影响。可尝试在路由器上开启 UPnP，帮助设备直连。"));
   }

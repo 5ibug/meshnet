@@ -491,6 +491,9 @@ func connText(p client.PeerInfo) (string, lipgloss.Style) {
 		}
 		return s, sDirect
 	case "relay":
+		if p.Idle {
+			return "空闲", sMuted
+		}
 		if p.Addr != "" {
 			return fmt.Sprintf("中继（直连丢包 %.0f%%）", p.LossPct), sRelay
 		}

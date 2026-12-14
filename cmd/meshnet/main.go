@@ -695,7 +695,9 @@ func printStatus(s *client.Status) {
 			}
 		case "relay":
 			conn = "中继"
-			if p.Addr != "" {
+			if p.Idle {
+				conn = "空闲"
+			} else if p.Addr != "" {
 				conn = fmt.Sprintf("中继（直连 %s 丢包 %.0f%%）", p.Addr, p.LossPct)
 			}
 		default:

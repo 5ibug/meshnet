@@ -197,6 +197,7 @@ input:not([type=checkbox]):focus, select:focus, textarea:focus {
 .topo-title .icon { color: var(--blue); width: 21px; height: 21px; }
 .legend { flex-wrap: wrap; gap: 8px 18px; margin: 0; padding: 0; list-style: none; font-size: 13px; color: var(--muted); flex: none; }
 .legend li { gap: 6px; }
+.legend li[hidden] { display: none; }
 .legend b { color: var(--ink-2); font-weight: 600; font-variant-numeric: tabular-nums; }
 #close-topo { flex: none; min-height: 32px; padding: 5px 12px; font-size: 13px; }
 #close-topo::after { transform: translateY(2px) rotate(225deg); }
@@ -212,8 +213,9 @@ input:not([type=checkbox]):focus, select:focus, textarea:focus {
 .topo-graph .icon { width: 20px; height: 20px; color: white; }
 .topo-graph .link-direct, .l-direct { stroke: #16af89; stroke-width: 2.5; }
 .topo-graph .link-relay, .l-relay { stroke: #d88b25; stroke-width: 2.5; stroke-dasharray: 5 4; }
+.topo-graph .link-idle, .l-idle { stroke: #b8c1cf; stroke-width: 2; stroke-dasharray: 2 4; stroke-linecap: round; }
 .topo-graph.dense .link-direct { stroke-width: 1.75; stroke-opacity: .65; }
-.topo-graph line:is(.link-direct, .link-relay):hover { stroke-width: 4; stroke-opacity: 1; }
+.topo-graph line:is(.link-direct, .link-relay, .link-idle):hover { stroke-width: 4; stroke-opacity: 1; }
 .link-badge rect { fill: #effcf7; stroke: #97dfcb; }
 .link-badge .link-label { fill: var(--direct); font-size: 12px; font-weight: 600; }
 .link-badge.relay rect { fill: #fff7e8; stroke: #f1c17e; }

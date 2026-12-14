@@ -83,6 +83,7 @@ func TestIdlePath(t *testing.T) {
 	// 恢复通信超过探测超时仍未打通：改为中继
 	c.mu.Lock()
 	p.resumeAt = now.Add(-pingTimeout - time.Second)
+	p.lastSend = now.Add(-pingTimeout) // 恢复通信时发过包
 	c.mu.Unlock()
 	c.tick(now)
 	if st := c.PeerStatus()[0]; st.Direct || st.Idle {
@@ -96,6 +97,51 @@ func TestIdlePath(t *testing.T) {
 	c.tick(now)
 	if st := c.PeerStatus()[0]; st.Direct || st.Idle {
 		t.Fatalf("有流量时过期，状态 = %+v，期望 中继", st)
+	}
+
+	// 之后不再有流量：显示空闲（没有可记住的直连地址）
+	c.mu.Lock()
+	p.lastSend = now.Add(-time.Minute)
+	c.mu.Unlock()
+	if st := c.PeerStatus()[0]; st.Direct || !st.Idle || st.Addr.IsValid() {
+		t.Fatalf("没有流量，状态 = %+v，期望 空闲", st)
+	}
+}
+
+// 从没直连过、也没有流量的对端（刚启动、换网或休眠唤醒后）显示空闲；正在经中继收发时才算中继。
+func TestIdleWithoutPath(t *testing.T) {
+	c := newTestConn(t, "127.0.0.1:0", []string{})
+	k, err := key.NewPrivate()
+	if err != nil {
+		t.Fatal(err)
+	}
+	c.SetPeers([]protocol.Node{{NodeKey: k.Public(), Name: "w", Online: true}})
+	if st := c.PeerStatus()[0]; st.Direct || !st.Idle {
+		t.Fatalf("还没通信过，状态 = %+v，期望 空闲", st)
+	}
+
+	// 只收不发（对端经中继发来数据）：中继
+	c.noteRelayRecv(k.Public())
+	if st := c.PeerStatus()[0]; st.Direct || st.Idle {
+		t.Fatalf("经中继收到数据，状态 = %+v，期望 中继", st)
+	}
+
+	// 本机在发：中继
+	c.relayRecv.Clear()
+	c.mu.Lock()
+	c.peers[k.Public()].lastSend = time.Now()
+	c.mu.Unlock()
+	if st := c.PeerStatus()[0]; st.Direct || st.Idle {
+		t.Fatalf("本机在发数据，状态 = %+v，期望 中继", st)
+	}
+
+	// 换网后（ResetPaths）没有流量：空闲
+	c.mu.Lock()
+	c.peers[k.Public()].lastSend = time.Now().Add(-time.Minute)
+	c.mu.Unlock()
+	c.ResetPaths()
+	if st := c.PeerStatus()[0]; st.Direct || !st.Idle {
+		t.Fatalf("换网后没有流量，状态 = %+v，期望 空闲", st)
 	}
 }
 

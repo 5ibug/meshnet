@@ -174,7 +174,8 @@ type PeerStatus struct {
 	Copies int `json:"copies,omitempty"`
 	// LAN 表示直连地址在本机所在的局域网内（私有地址，或与本机网卡同网段）。
 	LAN bool `json:"lan,omitempty"`
-	// Idle 表示长时间没有流量、已暂停探测：Direct 和 Addr 是空闲前的直连路径，有流量时会立即重新探测。
+	// Idle 表示长时间没有流量、已暂停探测。Direct 为 true 时 Direct 和 Addr 是空闲前的直连路径，有流量时会立即重新探测；
+	// Direct 为 false 表示还没有直连过（或换网后），有流量时照常打洞。两种都不算走中继。
 	Idle bool `json:"idle,omitempty"`
 }
 

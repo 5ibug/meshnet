@@ -243,7 +243,7 @@ function renderPeers() {
   const q = $("#query").value.trim().toLowerCase();
   const path = $("#path").value;
   const list = peers.filter((p) =>
-    (path === "all" || p.path === path) &&
+    (path === "all" || (path === "idle" ? p.online && p.idle : p.path === path && !p.idle)) &&
     (!q || [p.name, p.dns_name, p.ip, OS[p.os] || p.os].some((v) => v?.toLowerCase().includes(q))));
   $("#no-results").hidden = !peers.length || list.length > 0;
   const container = $("#peers");
@@ -272,6 +272,8 @@ function peerRow(p) {
   let via;
   if (p.path === "direct" && p.idle) {
     via = h("span", { class: "via idle", title: "一段时间没有流量，暂停探测，有流量时立即恢复" }, "空闲");
+  } else if (p.path === "relay" && p.idle) {
+    via = h("span", { class: "via idle", title: "没有流量。通信时会自动尝试直连" }, "空闲");
   } else if (p.path === "direct") {
     via = h("span", { class: "via direct", title: (p.addr || "") + (p.lan ? "（同一局域网）" : "") }, p.lan ? "局域网直连" : "直连");
   } else if (p.path === "relay") {

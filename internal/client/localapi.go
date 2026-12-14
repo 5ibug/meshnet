@@ -108,7 +108,7 @@ type PeerInfo struct {
 	LossPct   float64 `json:"loss_pct,omitempty"`
 	Copies    int     `json:"copies,omitempty"`
 	LAN       bool    `json:"lan,omitempty"`  // 直连地址在局域网内
-	Idle      bool    `json:"idle,omitempty"` // 空闲：没有流量，暂停探测（Path 仍为 direct，是空闲前的路径）
+	Idle      bool    `json:"idle,omitempty"` // 空闲：没有流量。Path 为 direct 时是空闲前的直连路径；为 relay 时表示还没直连过（不是真的在走中继）
 	// WireGuard 统计
 	RxBytes       uint64    `json:"rx_bytes"`
 	TxBytes       uint64    `json:"tx_bytes"`

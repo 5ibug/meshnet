@@ -129,6 +129,8 @@ type Conn struct {
 	pm          *portmap.Client // 端口映射（未启用时为 nil）
 	pmEP        netip.AddrPort  // 端口映射得到的公网地址
 	pmDesc      string
+
+	relayRecv sync.Map // key.Public → *atomic.Int64：最近一次经中继收到该对端数据的时间（UnixNano）
 }
 
 type peer struct {
@@ -431,11 +433,33 @@ func (c *Conn) PeerStatus() []protocol.PeerStatus {
 		} else if p.idleAddr.IsValid() {
 			ps.Direct, ps.Idle, ps.Addr = true, true, p.idleAddr
 			ps.LAN = c.isLANLocked(p.idleAddr.Addr())
+		} else if now.Sub(p.lastSend) > activeTimeout && now.Sub(c.lastRelayRecv(p.key)) > activeTimeout {
+			// 没有直连、也没有流量（还没通信过、换网或休眠唤醒后）：空闲，不算走中继
+			ps.Idle = true
 		}
 		out = append(out, ps)
 	}
 	slices.SortFunc(out, func(a, b protocol.PeerStatus) int { return slices.Compare(a.NodeKey[:], b.NodeKey[:]) })
 	return out
+}
+
+// noteRelayRecv 记录经中继收到对端数据的时间（只发不收的一端据此知道还有流量在走中继）。
+func (c *Conn) noteRelayRecv(k key.Public) {
+	now := time.Now().UnixNano()
+	if v, ok := c.relayRecv.Load(k); ok {
+		v.(*atomic.Int64).Store(now)
+		return
+	}
+	t := new(atomic.Int64)
+	t.Store(now)
+	c.relayRecv.Store(k, t)
+}
+
+func (c *Conn) lastRelayRecv(k key.Public) time.Time {
+	if v, ok := c.relayRecv.Load(k); ok {
+		return time.Unix(0, v.(*atomic.Int64).Load())
+	}
+	return time.Time{}
 }
 
 // Path 返回到某个对端的当前路径（用于日志与状态显示）。
@@ -1216,6 +1240,7 @@ func (b *bind) Open(port uint16) ([]conn.ReceiveFunc, uint16, error) {
 					c.handleDisco(p.Data, netip.AddrPort{}, true, p.Src)
 					continue
 				}
+				c.noteRelayRecv(p.Src)
 				sizes[0] = copy(packets[0], p.Data)
 				eps[0] = &Endpoint{Key: p.Src}
 				return 1, nil

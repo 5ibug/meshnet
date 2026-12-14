@@ -247,7 +247,7 @@ func checkNAT(st *Status) Check {
 
 func checkPeers(st *Status) Check {
 	c := Check{ID: "peers", Name: "其他设备"}
-	var online, direct int
+	var online, direct, idle int
 	var relayed []string
 	for _, p := range st.Peers {
 		if !p.Online {
@@ -271,6 +271,9 @@ func checkPeers(st *Status) Check {
 			if p.LatencyMs > 0 {
 				line += fmt.Sprintf("，%d ms", int(p.LatencyMs+0.5))
 			}
+		case p.Idle:
+			idle++
+			line += "空闲（没有流量）"
 		default:
 			relayed = append(relayed, p.Name)
 			line += "中继"
@@ -285,11 +288,16 @@ func checkPeers(st *Status) Check {
 		c.Level, c.Summary = CheckInfo, "账号下没有其他设备"
 	case online == 0:
 		c.Level, c.Summary = CheckInfo, fmt.Sprintf("%d 台设备都不在线", len(st.Peers))
-	case len(relayed) == 0:
+	case len(relayed) == 0 && idle == 0:
 		c.Level, c.Summary = CheckOK, fmt.Sprintf("%d 台在线，全部直连", online)
+	case len(relayed) == 0:
+		c.Level, c.Summary = CheckOK, fmt.Sprintf("%d 台在线，%d 台直连，%d 台空闲（没有流量，通信时自动打洞）", online, direct, idle)
 	default:
 		c.Level = CheckWarn
 		c.Summary = fmt.Sprintf("%d 台在线，%d 台直连，%d 台经中继（%s）", online, direct, len(relayed), strings.Join(relayed, "、"))
+		if idle > 0 {
+			c.Summary += fmt.Sprintf("，%d 台空闲", idle)
+		}
 		c.Hint = "经中继也能正常使用，但速度和延迟受中继影响。可以在两端的路由器上开启 UPnP 帮助直连"
 	}
 	return c
