@@ -613,8 +613,11 @@ const netChangeDelay = 300 * time.Millisecond
 
 // networkChanged 由宿主通知网络变化（见 Backend.NetworkChanged），合并后调用 resetNetwork。
 func (e *engine) networkChanged() {
+	fp := e.ms.LocalFingerprint()
 	e.netChg.Lock()
 	defer e.netChg.Unlock()
+	// 立即记下指纹：合并等待期间 netmonLoop 不会把同一次变化再处理一遍
+	e.netChg.fp = fp
 	if e.netChg.pending {
 		return
 	}
