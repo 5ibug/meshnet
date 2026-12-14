@@ -474,9 +474,10 @@ type engine struct {
 	}
 	routeNotes map[netip.Prefix]string // 对端转发、但本机没有使用的网段及原因（状态显示用）
 
-	netChg struct { // 宿主通知的网络变化（合并短时间内的多次通知）
+	netChg struct {
 		sync.Mutex
-		pending bool
+		pending bool   // 宿主通知的网络变化正在等待合并
+		fp      string // 上次重建连接时的本机地址指纹（netmonLoop 据此发现变化）
 	}
 }
 
@@ -558,7 +559,7 @@ func (e *engine) reportLoop(ctx context.Context, st *State, trigger <-chan struc
 
 // netmonLoop 检测网络变化（网卡地址变化、休眠唤醒），变化后立即重建连接，不必等各种超时。
 func (e *engine) netmonLoop(ctx context.Context) {
-	fp := e.ms.LocalFingerprint()
+	e.setFingerprint(e.ms.LocalFingerprint())
 	last := time.Now()
 	t := time.NewTicker(netmonInterval)
 	defer t.Stop()
@@ -570,11 +571,9 @@ func (e *engine) netmonLoop(ctx context.Context) {
 			// Round(0) 去掉单调时钟，得到墙上时间差；系统休眠期间单调时钟不走，墙上时间会跳变
 			slept := now.Round(0).Sub(last.Round(0)) > 3*netmonInterval
 			last = now
-			nfp := e.ms.LocalFingerprint()
-			if !slept && nfp == fp {
+			if !slept && e.ms.LocalFingerprint() == e.fingerprint() {
 				continue
 			}
-			fp = nfp
 			if slept {
 				e.opts.logf("检测到系统休眠唤醒，重新建立连接")
 			} else {
@@ -585,8 +584,22 @@ func (e *engine) netmonLoop(ctx context.Context) {
 	}
 }
 
+func (e *engine) fingerprint() string {
+	e.netChg.Lock()
+	defer e.netChg.Unlock()
+	return e.netChg.fp
+}
+
+func (e *engine) setFingerprint(fp string) {
+	e.netChg.Lock()
+	e.netChg.fp = fp
+	e.netChg.Unlock()
+}
+
 // resetNetwork 在网络变化后立即重建连接：丢弃旧路径、重连中继、重发长轮询、重新收集本机地址。
+// 同时记下当前的地址指纹，宿主刚通知过的变化不会被定期检测再处理一次。
 func (e *engine) resetNetwork() {
+	e.setFingerprint(e.ms.LocalFingerprint())
 	e.ms.ResetPaths()
 	e.rc.Reconnect()
 	e.cancelPoll()
