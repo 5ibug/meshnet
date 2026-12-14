@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"testing"
 	"time"
 
@@ -39,6 +40,31 @@ func webUser(t *testing.T, base, user, pw string) func(method, path string, body
 		t.Fatalf("网页登录失败: %d", code)
 	}
 	return do
+}
+
+// webJSON 以用户身份在网页上 GET 一个接口并解析结果。
+func webJSON(t *testing.T, base, user, pw, path string, out any) {
+	t.Helper()
+	jar, _ := cookiejar.New(nil)
+	hc := &http.Client{Jar: jar}
+	b, _ := json.Marshal(map[string]string{"user": user, "password": pw})
+	req, _ := http.NewRequest("POST", base+"/user/api/login", bytes.NewReader(b))
+	req.Header.Set("X-MeshNet-User", "1")
+	req.Header.Set("Content-Type", "application/json")
+	res, err := hc.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	res.Body.Close()
+	req, _ = http.NewRequest("GET", base+path, nil)
+	req.Header.Set("X-MeshNet-User", "1")
+	if res, err = hc.Do(req); err != nil {
+		t.Fatal(err)
+	}
+	defer res.Body.Close()
+	if err := json.NewDecoder(res.Body).Decode(out); err != nil {
+		t.Fatal(err)
+	}
 }
 
 // 客户端不带账号密码运行时走浏览器授权：用户在网页上批准后客户端拿到令牌。
@@ -128,7 +154,8 @@ func TestBackendControl(t *testing.T) {
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)
-	go func() { done <- client.NewBackend(n.opts).Run(ctx) }()
+	backend := client.NewBackend(n.opts)
+	go func() { done <- backend.Run(ctx) }()
 	defer func() {
 		cancel()
 		<-done
@@ -188,6 +215,58 @@ func TestBackendControl(t *testing.T) {
 		t.Fatal(err)
 	}
 	waitState("running")
+
+	// 宿主通知网络变化（Android）：多次、并发调用都安全，连接随即恢复
+	for range 5 {
+		go backend.NetworkChanged()
+	}
+	time.Sleep(time.Second)
+	st = waitState("running")
+	waitPeerOnline := func() {
+		t.Helper()
+		deadline := time.Now().Add(10 * time.Second)
+		for {
+			st, _ := lc.Status(context.Background())
+			if st != nil && len(st.Peers) > 0 && st.Peers[0].Online {
+				return
+			}
+			if time.Now().After(deadline) {
+				t.Fatalf("网络变化后没有恢复: %+v", st)
+			}
+			time.Sleep(100 * time.Millisecond)
+		}
+	}
+	waitPeerOnline()
+
+	// 在网页上移除本设备：客户端很快回到未登录状态，并说明原因
+	var devs []struct{ ID, Name string }
+	webJSON(t, ts.URL, "hank", "hankpass", "/user/api/devices", &devs)
+	removed := time.Now()
+	for _, d := range devs {
+		if d.Name == "hank-laptop" {
+			if c := web("DELETE", "/user/api/devices/"+d.ID, nil); c != 204 {
+				t.Fatalf("移除设备失败: %d", c)
+			}
+		}
+	}
+	st = waitState("needs_login")
+	if !strings.Contains(st.Error, "移除") {
+		t.Fatalf("移除后的错误信息: %q", st.Error)
+	}
+	t.Logf("网页移除后 %v 回到未登录", time.Since(removed).Round(time.Millisecond))
+
+	// 重新登录
+	ap, err = lc.Login(context.Background(), ts.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	waitState("logging_in")
+	if c := web("POST", "/user/api/authorize/"+ap.Code, map[string]bool{"approve": true}); c != 204 {
+		t.Fatalf("批准失败: %d", c)
+	}
+	if st = waitState("running"); st.Error != "" {
+		t.Fatalf("重新登录后仍有错误: %q", st.Error)
+	}
 
 	// 注销：服务器上设备被移除
 	if err := lc.Logout(context.Background()); err != nil {

@@ -435,7 +435,10 @@ func (t *subnetTUN) Read(bufs [][]byte, sizes []int, offset int) (int, error) {
 		for i := 0; i < n; i++ {
 			sizes[i] = copy(bufs[i][offset:], t.pbufs[i][offset:offset+t.psizes[i]])
 		}
-		t.ack <- struct{}{}
+		select {
+		case t.ack <- struct{}{}:
+		case <-t.closed: // 关闭时 pump 可能已经退出，不再等 ack
+		}
 		return n, r.err
 	case <-t.closed:
 		return 0, os.ErrClosed

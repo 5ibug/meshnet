@@ -2,6 +2,7 @@ package client
 
 import (
 	"net/netip"
+	"sync/atomic"
 
 	"golang.zx2c4.com/wireguard/tun"
 )
@@ -16,15 +17,29 @@ import (
 // 同时截获发给 MagicDNS 地址的 DNS 查询，在本机应答。
 type loopbackTUN struct {
 	tun.Device
-	self netip.Addr
-	dns  *magicDNS
+	self   netip.Addr
+	dns    *magicDNS
+	offset atomic.Int64 // Read 使用的缓冲区偏移（后台写回 DNS 应答时用同样的偏移）
 }
 
 func wrapLoopback(dev tun.Device, self netip.Addr, dns *magicDNS) tun.Device {
-	return &loopbackTUN{Device: dev, self: self, dns: dns}
+	t := &loopbackTUN{Device: dev, self: self, dns: dns}
+	if dns != nil {
+		dns.send = t.inject
+	}
+	return t
+}
+
+// inject 把一个 IP 包作为入站包写回网卡。
+func (t *loopbackTUN) inject(pkt []byte) {
+	off := int(t.offset.Load())
+	b := make([]byte, off+len(pkt))
+	copy(b[off:], pkt)
+	t.Device.Write([][]byte{b}, off)
 }
 
 func (t *loopbackTUN) Read(bufs [][]byte, sizes []int, offset int) (int, error) {
+	t.offset.Store(int64(offset))
 	for {
 		n, err := t.Device.Read(bufs, sizes, offset)
 		if n == 0 || err != nil {
@@ -39,9 +54,7 @@ func (t *loopbackTUN) Read(bufs [][]byte, sizes []int, offset int) (int, error) 
 			if t.dns != nil {
 				if resp := t.dns.handlePacket(bufs[i][offset : offset+sizes[i]]); resp != nil {
 					if len(resp) > 0 {
-						b := make([]byte, offset+len(resp))
-						copy(b[offset:], resp)
-						t.Device.Write([][]byte{b}, offset)
+						t.inject(resp)
 					}
 					continue
 				}

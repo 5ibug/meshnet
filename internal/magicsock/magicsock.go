@@ -92,7 +92,10 @@ type Options struct {
 	ExcludePrefixes []netip.Prefix
 	// OnChange 在本机候选地址或任一对端的连接方式变化时调用（不会在持锁时调用）。
 	OnChange func()
-	Logf     func(format string, args ...any)
+	// LocalAddrs 返回本机各网卡的地址（带网段长度，如 192.168.1.5/24），为空时枚举系统网卡。
+	// 系统不允许枚举网卡时（Android 11 起）由宿主提供；设置后也不再检测、绑定物理网卡。
+	LocalAddrs func() ([]netip.Prefix, error)
+	Logf       func(format string, args ...any)
 }
 
 // Conn 管理 UDP 套接字、对端路径状态，并通过 Bind() 提供给 wireguard-go。
@@ -928,13 +931,53 @@ func (c *Conn) localAddrs() (eps []netip.AddrPort, lan []netip.Prefix) {
 	if a := la.Addr().Unmap(); !a.IsUnspecified() {
 		return []netip.AddrPort{netip.AddrPortFrom(a, c.port)}, nil
 	}
-	ifs, err := net.Interfaces()
+	addrs, err := c.interfaceAddrs()
 	if err != nil {
 		return nil, nil
 	}
 	var v4, v6 []netip.AddrPort
+	for _, a := range addrs {
+		ip := a.Addr().Unmap()
+		if !c.usableAddr(ip) {
+			continue
+		}
+		if ones := a.Bits(); ones > 0 && ones < ip.BitLen() {
+			if pfx, err := ip.Prefix(ones); err == nil && !slices.Contains(lan, pfx) {
+				lan = append(lan, pfx)
+			}
+		}
+		ap := netip.AddrPortFrom(ip, c.port)
+		if ip.Is4() {
+			v4 = append(v4, ap)
+		} else if ip.IsGlobalUnicast() && !ip.IsPrivate() && len(v6) < maxLocalV6 {
+			// IPv6 只取全局地址：很多网络 IPv6 无需打洞即可直连。
+			// 稳定地址和临时（隐私）地址都要：系统向外发包时通常用临时地址作源地址，
+			// 对方的防火墙只放行来自这个地址的回包，双方都得知道它才能打通。
+			v6 = append(v6, ap)
+		}
+	}
+	slices.SortFunc(v4, func(a, b netip.AddrPort) int { return a.Compare(b) })
+	slices.SortFunc(v6, func(a, b netip.AddrPort) int { return a.Compare(b) })
+	return append(v4, v6...), lan
+}
+
+// interfaceAddrs 返回本机网卡地址：宿主提供了 LocalAddrs 时用它，否则枚举系统网卡（跳过虚拟网卡）。
+func (c *Conn) interfaceAddrs() ([]netip.Prefix, error) {
+	if c.opts.LocalAddrs != nil {
+		return c.opts.LocalAddrs()
+	}
+	return InterfaceAddrs(skipInterface)
+}
+
+// InterfaceAddrs 枚举系统中已启用的非回环网卡的地址（带网段长度，未掩码），skip 返回 true 的网卡跳过。
+func InterfaceAddrs(skip func(name string) bool) ([]netip.Prefix, error) {
+	ifs, err := net.Interfaces()
+	if err != nil {
+		return nil, err
+	}
+	var out []netip.Prefix
 	for _, ifc := range ifs {
-		if ifc.Flags&net.FlagUp == 0 || ifc.Flags&net.FlagLoopback != 0 || skipInterface(ifc.Name) {
+		if ifc.Flags&net.FlagUp == 0 || ifc.Flags&net.FlagLoopback != 0 || (skip != nil && skip(ifc.Name)) {
 			continue
 		}
 		addrs, _ := ifc.Addrs()
@@ -947,33 +990,18 @@ func (c *Conn) localAddrs() (eps []netip.AddrPort, lan []netip.Prefix) {
 			if !ok {
 				continue
 			}
-			ip = ip.Unmap()
-			if !c.usableAddr(ip) {
-				continue
-			}
 			ones, bits := ipn.Mask.Size()
-			if ip.Is4() && bits == 128 {
+			if ip.Is4In6() && bits == 128 {
 				ones -= 96
 			}
-			if ones > 0 && ones < ip.BitLen() {
-				if pfx, err := ip.Prefix(ones); err == nil && !slices.Contains(lan, pfx) {
-					lan = append(lan, pfx)
-				}
+			ip = ip.Unmap()
+			if ones < 0 || ones > ip.BitLen() {
+				ones = ip.BitLen()
 			}
-			ap := netip.AddrPortFrom(ip, c.port)
-			if ip.Is4() {
-				v4 = append(v4, ap)
-			} else if ip.IsGlobalUnicast() && !ip.IsPrivate() && len(v6) < maxLocalV6 {
-				// IPv6 只取全局地址：很多网络 IPv6 无需打洞即可直连。
-				// 稳定地址和临时（隐私）地址都要：系统向外发包时通常用临时地址作源地址，
-				// 对方的防火墙只放行来自这个地址的回包，双方都得知道它才能打通。
-				v6 = append(v6, ap)
-			}
+			out = append(out, netip.PrefixFrom(ip, ones))
 		}
 	}
-	slices.SortFunc(v4, func(a, b netip.AddrPort) int { return a.Compare(b) })
-	slices.SortFunc(v6, func(a, b netip.AddrPort) int { return a.Compare(b) })
-	return append(v4, v6...), lan
+	return out, nil
 }
 
 // isLANLocked 判断对端地址是否在本机所在的局域网内：私有地址（192.168.x.x、10.x.x.x、fd00::/8 等），

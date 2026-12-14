@@ -105,7 +105,7 @@ func TestAcceptRoutes(t *testing.T) {
 		},
 	}
 	// 本机所在的局域网（如果有）也作为一个对端转发的网段，应被跳过
-	local := localPrefixes("")
+	local := localPrefixes("", nil)
 	var lanRoute netip.Prefix
 	for _, p := range local {
 		if protocol.CheckRoute(p, nm.Prefix) == nil {
@@ -115,7 +115,7 @@ func TestAcceptRoutes(t *testing.T) {
 		}
 	}
 
-	e := &engine{}
+	e := &engine{opts: &Options{}}
 	e.prefs.accept = true
 	got, notes := e.acceptRoutes(nm)
 	if !slices.Equal(got[a], []netip.Prefix{r1, r2}) {

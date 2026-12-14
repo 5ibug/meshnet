@@ -98,3 +98,52 @@ func TestIdlePath(t *testing.T) {
 		t.Fatalf("有流量时过期，状态 = %+v，期望 中继", st)
 	}
 }
+
+// 宿主提供本机地址（Android 11 起不能枚举网卡）时，候选地址、同网段判断和网络变化指纹都用它。
+func TestLocalAddrsHook(t *testing.T) {
+	k, err := key.NewPrivate()
+	if err != nil {
+		t.Fatal(err)
+	}
+	addrs := []netip.Prefix{
+		netip.MustParsePrefix("192.168.77.5/24"),
+		netip.MustParsePrefix("240e:30a:401:2000::5/64"),
+		netip.MustParsePrefix("fe80::1/64"),   // 链路本地：不作为候选
+		netip.MustParsePrefix("10.88.0.3/16"), // 虚拟网段本身：不作为候选
+	}
+	c, err := New(Options{PrivateKey: k, ListenAddr: "[::]:0", DisableSTUN: true, DisablePortMap: true,
+		ExcludePrefixes: []netip.Prefix{netip.MustParsePrefix("10.88.0.0/16")},
+		LocalAddrs:      func() ([]netip.Prefix, error) { return addrs, nil }})
+	if err != nil {
+		t.Skipf("无法打开双栈套接字: %v", err)
+	}
+	defer c.Close()
+	eps, lan := c.localAddrs()
+	want := []netip.AddrPort{netip.AddrPortFrom(netip.MustParseAddr("192.168.77.5"), c.port), netip.AddrPortFrom(netip.MustParseAddr("240e:30a:401:2000::5"), c.port)}
+	if len(eps) != 2 || eps[0] != want[0] || eps[1] != want[1] {
+		t.Fatalf("候选地址 = %v，期望 %v", eps, want)
+	}
+	if len(lan) != 2 || lan[1] != netip.MustParsePrefix("240e:30a:401:2000::/64") {
+		t.Fatalf("网段 = %v", lan)
+	}
+	fp := c.LocalFingerprint()
+	addrs = addrs[:1]
+	if c.LocalFingerprint() == fp {
+		t.Fatal("地址变化后指纹应变化")
+	}
+	if c.physicalBypassInterface() != nil {
+		t.Fatal("宿主提供地址时不应绑定物理网卡")
+	}
+}
+
+func TestInterfaceAddrs(t *testing.T) {
+	addrs, err := InterfaceAddrs(nil)
+	if err != nil {
+		t.Skip(err)
+	}
+	for _, a := range addrs {
+		if !a.IsValid() || a.Addr().Is4In6() {
+			t.Errorf("地址格式不对: %v", a)
+		}
+	}
+}

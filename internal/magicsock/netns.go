@@ -19,8 +19,8 @@ var bypassDNSServers = []string{"223.5.5.5:53", "119.29.29.29:53"}
 
 // physicalBypassInterface 返回需要绑定的物理网卡；默认路由正常（不经 TUN）时返回 nil。
 func (c *Conn) physicalBypassInterface() *net.Interface {
-	if !supportsBypass {
-		return nil
+	if !supportsBypass || c.opts.LocalAddrs != nil {
+		return nil // 宿主提供网卡地址时（Android）由宿主负责让本程序的流量不进 VPN
 	}
 	// 向公网地址"连接" UDP 不会发出任何包，只用来查询路由选中的源地址
 	probe, err := net.Dial("udp4", "223.5.5.5:53")

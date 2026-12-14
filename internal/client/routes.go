@@ -3,12 +3,12 @@ package client
 import (
 	"errors"
 	"fmt"
-	"net"
 	"net/netip"
 	"slices"
 	"sort"
 
 	"github.com/5ibug/meshnet/internal/key"
+	"github.com/5ibug/meshnet/internal/magicsock"
 	"github.com/5ibug/meshnet/internal/protocol"
 )
 
@@ -62,7 +62,7 @@ func (e *engine) acceptRoutes(nm *protocol.NetMap) (map[key.Public][]netip.Prefi
 	accept := e.acceptingRoutes()
 	var local []netip.Prefix
 	if accept {
-		local = localPrefixes(e.tunName)
+		local = localPrefixes(e.tunName, e.opts.LocalAddrs)
 	}
 	peers := slices.Clone(nm.Peers)
 	sort.SliceStable(peers, func(i, j int) bool {
@@ -99,28 +99,26 @@ func (e *engine) acceptRoutes(nm *protocol.NetMap) (map[key.Public][]netip.Prefi
 }
 
 // localPrefixes 返回本机各网卡所在的 IPv4 网段（不含本程序的虚拟网卡和回环网卡）。
-func localPrefixes(tunName string) []netip.Prefix {
-	ifs, err := net.Interfaces()
+// hook 不为空时用宿主提供的地址（见 Options.LocalAddrs）。
+func localPrefixes(tunName string, hook func() ([]netip.Prefix, error)) []netip.Prefix {
+	var addrs []netip.Prefix
+	var err error
+	if hook != nil {
+		addrs, err = hook()
+	} else {
+		addrs, err = magicsock.InterfaceAddrs(func(name string) bool { return name == tunName })
+	}
 	if err != nil {
 		return nil
 	}
 	var out []netip.Prefix
-	for _, ifc := range ifs {
-		if ifc.Flags&net.FlagUp == 0 || ifc.Flags&net.FlagLoopback != 0 || ifc.Name == tunName {
+	for _, a := range addrs {
+		ip := a.Addr().Unmap()
+		if !ip.Is4() || ip.IsLinkLocalUnicast() || ip.IsLoopback() || a.Bits() <= 0 {
 			continue
 		}
-		addrs, _ := ifc.Addrs()
-		for _, a := range addrs {
-			ipn, ok := a.(*net.IPNet)
-			if !ok || ipn.IP.To4() == nil {
-				continue
-			}
-			ip, _ := netip.AddrFromSlice(ipn.IP.To4())
-			bits, _ := ipn.Mask.Size()
-			if ip.IsLinkLocalUnicast() || bits == 0 {
-				continue
-			}
-			out = append(out, netip.PrefixFrom(ip, bits).Masked())
+		if p := netip.PrefixFrom(ip, a.Bits()).Masked(); !slices.Contains(out, p) {
+			out = append(out, p)
 		}
 	}
 	return out

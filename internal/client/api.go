@@ -17,6 +17,9 @@ import (
 // ErrUnauthorized 表示设备令牌失效（被注销或服务器数据被清空），需要重新登录。
 var ErrUnauthorized = errors.New("登录已失效，请重新登录")
 
+// errRemoved 是向控制面确认令牌已失效（已清除本地令牌）后 Run 返回的错误。
+var errRemoved = fmt.Errorf("%w（本设备可能已在网页上被移除）", ErrUnauthorized)
+
 var httpClient = &http.Client{Timeout: 45 * time.Second} // 大于服务端长轮询的 25 秒
 
 func Register(ctx context.Context, server string, req protocol.RegisterRequest) (*protocol.RegisterResponse, error) {

@@ -110,6 +110,7 @@ func (b *Backend) run(ctx context.Context) error {
 	}
 	go b.updateLoop(ctx)
 	waitingLogged := false
+	recheck := false // 上一次因令牌失效立即重连过（避免中继误报 401 时反复立即重连）
 	for {
 		st, err := LoadState(b.o.StatePath)
 		run := false
@@ -147,9 +148,23 @@ func (b *Backend) run(ctx context.Context) error {
 			if stopped {
 				continue
 			}
+			again := recheck
+			recheck = false
+			if errors.Is(err, ErrUnauthorized) && !errors.Is(err, errRemoved) && !again {
+				// 连接中途令牌失效（长轮询、上报或中继认证返回 401）：立即重新连接，
+				// 由 Run 向控制面确认，确实失效时清除令牌，状态变为 needs_login
+				b.setErr(err.Error())
+				b.logf("%v，正在向服务器确认", err)
+				recheck = true
+				continue
+			}
 			if err != nil {
 				b.setErr(err.Error())
-				b.logf("连接中断: %v，%v 后重试", err, retryInterval)
+				if errors.Is(err, errRemoved) {
+					b.logf("%v", err)
+				} else {
+					b.logf("连接中断: %v，%v 后重试", err, retryInterval)
+				}
 			}
 		}
 		select {
@@ -176,6 +191,20 @@ func (b *Backend) pause() (resume func()) {
 		b.mu.Lock()
 		b.paused--
 		b.mu.Unlock()
+		b.poke()
+	}
+}
+
+// NetworkChanged 通知网络发生了变化（例如 Android 的 ConnectivityManager 回调：切换 Wi-Fi / 移动数据），
+// 立即重建连接，不必等定期检测。可以在任意 goroutine 中反复调用，短时间内的多次调用会合并；
+// 未连接时只是让等待中的重试立即进行。
+func (b *Backend) NetworkChanged() {
+	b.mu.Lock()
+	e := b.eng
+	b.mu.Unlock()
+	if e != nil {
+		e.networkChanged()
+	} else {
 		b.poke()
 	}
 }

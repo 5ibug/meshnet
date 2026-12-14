@@ -81,6 +81,16 @@ type Options struct {
 	// SubnetDial 是子网路由转发时连接局域网设备的方法，为空时直接连接（测试用）。
 	SubnetDial func(ctx context.Context, network, addr string) (net.Conn, error)
 
+	// LocalAddrs 返回本机各网卡的地址（带网段长度，如 192.168.1.5/24），为空时枚举系统网卡。
+	// Android 11 起应用不能枚举网卡，由宿主（ConnectivityManager 的 LinkProperties）提供。
+	LocalAddrs func() ([]netip.Prefix, error)
+
+	// UpstreamDNS 返回当前网络的 DNS 服务器。不为空时 MagicDNS 把非 .mesh 的查询转发给它们
+	// （用于不能按域名分流、所有查询都交给 MagicDNS 的系统，如 Android）。
+	UpstreamDNS func() []netip.AddrPort
+	// Protect 在转发 DNS 用的套接字创建后、连接前调用（Android 调用 VpnService.protect，让它不经过 VPN）。
+	Protect func(fd int) error
+
 	// MakeTUN 创建并配置虚拟网卡。为空时使用系统虚拟网卡（需要管理员权限）。
 	// 测试中用用户态网络栈替代。
 	MakeTUN func(self netip.Addr, prefix netip.Prefix, mtu int) (tun.Device, error)
@@ -223,7 +233,7 @@ func Run(ctx context.Context, o Options) error {
 	if errors.Is(err, ErrUnauthorized) {
 		st.Token = ""
 		st.Save(o.StatePath)
-		return fmt.Errorf("%w（本设备可能已在其他地方被移除）", err)
+		return errRemoved
 	}
 	if err != nil {
 		return fmt.Errorf("获取网络信息失败: %w", err)
@@ -238,6 +248,7 @@ func Run(ctx context.Context, o Options) error {
 		return fmt.Errorf("创建虚拟网卡失败（需要管理员/root 权限）: %w", err)
 	}
 	dns := newMagicDNS(nm.Prefix)
+	dns.upstream, dns.protect = o.UpstreamDNS, o.Protect
 	tunName, _ := tdev.Name()
 	tdev = wrapLoopback(tdev, nm.Self.IP, dns)
 	sub := newSubnetForwarder(o.MTU, o.SubnetDial, o.logf)
@@ -291,6 +302,7 @@ func Run(ctx context.Context, o Options) error {
 		DisableDirect:   o.DisableDirect,
 		ExcludePrefixes: []netip.Prefix{nm.Prefix},
 		OnChange:        triggerReport,
+		LocalAddrs:      o.LocalAddrs,
 		Logf:            o.logf,
 	})
 	if err != nil {
@@ -320,7 +332,7 @@ func Run(ctx context.Context, o Options) error {
 		return err
 	}
 
-	e := &engine{opts: &o, wg: wg, ms: ms, rc: rc, runCtx: ctx, dns: dns, sub: sub, tunName: tunName, reportNow: reportNow,
+	e := &engine{opts: &o, wg: wg, ms: ms, rc: rc, runCtx: ctx, stop: cancel, dns: dns, sub: sub, tunName: tunName, reportNow: reportNow,
 		peers: map[key.Public]peerConf{}, osRoutes: map[netip.Prefix]bool{}}
 	e.status.st, e.status.version, e.status.started, e.status.dnsErr = st, o.Version, time.Now(), dnsErr
 	e.status.lastSync = time.Now() // 启动时刚取到网络地图
@@ -341,7 +353,7 @@ func Run(ctx context.Context, o Options) error {
 	}
 
 	go e.reportLoop(ctx, st, reportNow)
-	go e.netmonLoop(ctx, rc)
+	go e.netmonLoop(ctx)
 
 	// 网络地图长轮询。应用失败（如系统路由没加上）时按退避间隔重试同一份配置，期间照常接收新配置。
 	since := nm.Version
@@ -439,6 +451,7 @@ type engine struct {
 	ms     *magicsock.Conn
 	rc     *relay.Manager
 	runCtx context.Context // 引擎运行期间的 ctx（apply 中启动后台任务用）
+	stop   context.CancelCauseFunc
 	dns    *magicDNS
 	status statusSource
 	peers  map[key.Public]peerConf
@@ -460,6 +473,11 @@ type engine struct {
 		accept    bool
 	}
 	routeNotes map[netip.Prefix]string // 对端转发、但本机没有使用的网段及原因（状态显示用）
+
+	netChg struct { // 宿主通知的网络变化（合并短时间内的多次通知）
+		sync.Mutex
+		pending bool
+	}
 }
 
 func (e *engine) setPollCancel(f context.CancelFunc) {
@@ -500,6 +518,10 @@ func (e *engine) reportLoop(ctx context.Context, st *State, trigger <-chan struc
 		rctx, cancel := context.WithTimeout(ctx, 15*time.Second)
 		defer cancel()
 		if err := Report(rctx, st.Server, st.Token, req); err != nil {
+			if errors.Is(err, ErrUnauthorized) {
+				e.stop(err) // 令牌失效：结束引擎，由 Run 返回 ErrUnauthorized
+				return
+			}
 			if ctx.Err() == nil {
 				e.opts.logf("上报连接状态失败: %v", err)
 			}
@@ -535,7 +557,7 @@ func (e *engine) reportLoop(ctx context.Context, st *State, trigger <-chan struc
 }
 
 // netmonLoop 检测网络变化（网卡地址变化、休眠唤醒），变化后立即重建连接，不必等各种超时。
-func (e *engine) netmonLoop(ctx context.Context, rc *relay.Manager) {
+func (e *engine) netmonLoop(ctx context.Context) {
 	fp := e.ms.LocalFingerprint()
 	last := time.Now()
 	t := time.NewTicker(netmonInterval)
@@ -558,14 +580,42 @@ func (e *engine) netmonLoop(ctx context.Context, rc *relay.Manager) {
 			} else {
 				e.opts.logf("检测到网络变化，重新建立连接")
 			}
-			e.ms.ResetPaths()
-			rc.Reconnect()
-			e.cancelPoll()
-			go e.ms.UpdateEndpoints(ctx)
-			// 本机所在的局域网可能变了（例如回到家）：重新判断哪些子网路由要用
-			go e.reapplyRoutes()
+			e.resetNetwork()
 		}
 	}
+}
+
+// resetNetwork 在网络变化后立即重建连接：丢弃旧路径、重连中继、重发长轮询、重新收集本机地址。
+func (e *engine) resetNetwork() {
+	e.ms.ResetPaths()
+	e.rc.Reconnect()
+	e.cancelPoll()
+	go e.ms.UpdateEndpoints(e.runCtx)
+	// 本机所在的局域网可能变了（例如回到家）：重新判断哪些子网路由要用
+	go e.reapplyRoutes()
+}
+
+// netChangeDelay 合并短时间内的多次网络变化通知（切换网络时系统往往连续通知好几次）。
+const netChangeDelay = 300 * time.Millisecond
+
+// networkChanged 由宿主通知网络变化（见 Backend.NetworkChanged），合并后调用 resetNetwork。
+func (e *engine) networkChanged() {
+	e.netChg.Lock()
+	defer e.netChg.Unlock()
+	if e.netChg.pending {
+		return
+	}
+	e.netChg.pending = true
+	time.AfterFunc(netChangeDelay, func() {
+		e.netChg.Lock()
+		e.netChg.pending = false
+		e.netChg.Unlock()
+		if e.runCtx.Err() != nil {
+			return
+		}
+		e.opts.logf("系统通知网络变化，重新建立连接")
+		e.resetNetwork()
+	})
 }
 
 // relaySTUNServers 返回中继节点提供的 STUN 服务器（host:port）。
