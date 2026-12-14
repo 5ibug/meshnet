@@ -86,6 +86,11 @@
       <pre class="term"><code id="cli-cmd"></code></pre>
       <p>没有浏览器时，在登录命令末尾加上 <code>--user 你的账号</code>，按提示输入密码。</p>
     </div>
+    <div class="cli" id="dl-ios" hidden>
+      <h3>iOS 自行签名安装</h3>
+      <p>iOS 安装包没有签名，需要用付费的 Apple 开发者账号签名后安装（iOS 16 及以上）。免费 Apple ID 签名后可以安装和登录，但无法连接：苹果只允许付费账号使用 VPN 扩展。</p>
+      <p>描述文件需要开启 Network Extensions（Packet Tunnel）和 App Groups 两项能力，并包含要安装的设备。签名时要连同 <code>PlugIns</code> 里的 VPN 扩展一起签；扩展的 Bundle ID 是主程序的 Bundle ID 加 <code>.tunnel</code>；主程序和扩展使用同一个 App Group，描述文件里只放一个 App Group 最稳妥。</p>
+    </div>
   </section>
   <section class="wrap section" id="changelog">
     <h2>更新日志</h2>

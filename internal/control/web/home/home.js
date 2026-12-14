@@ -46,7 +46,9 @@ function toast(msg) {
 async function detectPlatform() {
   const ua = navigator.userAgent;
   let os = "";
-  if (/Mac OS X|Macintosh/.test(ua) && !/iPhone|iPad/.test(ua)) os = "darwin";
+  // iPadOS 的 Safari 默认伪装成 Mac：靠触摸点数区分
+  if (/iPhone|iPad|iPod/.test(ua) || (/Macintosh/.test(ua) && navigator.maxTouchPoints > 1)) return ["ios"];
+  if (/Mac OS X|Macintosh/.test(ua)) os = "darwin";
   else if (/Windows/.test(ua)) os = "windows";
   else if (/Linux/.test(ua) && !/Android/.test(ua)) os = "linux";
   if (!os) return [];
@@ -74,6 +76,7 @@ const SHORT = {
   "windows-arm64": "Windows ARM",
   "linux-amd64": "Linux",
   "linux-arm64": "Linux ARM",
+  "ios": "iOS",
 };
 
 function notesOf(rel) {
@@ -98,13 +101,15 @@ function renderDownloads(latest, mine) {
   $("#dl-list").replaceChildren(...latest.files.map((f) => {
     const isMine = mine && f.platform === mine.platform;
     return h("div", { class: "dl-row" + (isMine ? " mine" : ""), role: "listitem" },
-      h("div", { class: "dl-os" }, f.label, isMine ? h("small", null, "适合这台电脑") : null),
+      h("div", { class: "dl-os" }, f.label, isMine ? h("small", null, "适合这台设备") : null),
       h("div", { class: "dl-file" }, f.name, h("small", null, fmtBytes(f.size) || "外部下载")),
       f.sha256
         ? h("button", { class: "dl-sum", title: "SHA-256：" + f.sha256 + "（点击复制）", onclick: () => copy(f.sha256) }, "SHA-256 " + f.sha256.slice(0, 16) + "…")
         : h("span", null),
       h("a", { class: "btn" + (isMine ? " btn-primary" : ""), href: f.url, rel: "noopener" }, "下载"));
   }));
+
+  $("#dl-ios").hidden = !latest.files.some((f) => f.platform === "ios");
 
   const linux = mine?.platform.startsWith("linux") ? mine : latest.files.find((f) => f.platform === "linux-amd64") || latest.files.find((f) => f.platform.startsWith("linux"));
   $("#dl-cli").hidden = !linux;
