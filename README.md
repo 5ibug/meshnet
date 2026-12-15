@@ -9,7 +9,8 @@
 - **子网路由**：一台设备转发它所在的局域网，其他设备不装客户端也能被访问（NAS、打印机、路由器管理页）
 - **开着代理也能用**：Clash 等代理开启 TUN 模式时，P2P 流量自动绕过代理
 - **休眠、换网自动恢复**：检测到休眠唤醒或网络变化后立即重新连接
-- **桌面客户端**（macOS / Windows）、**终端界面**和**命令行**（macOS / Windows / Linux）
+- **一眼看清连接方式**：每台设备显示直连（局域网或公网）、中继，或者没有流量时的“空闲”，以及延迟和丢包
+- **各平台都能用**：桌面客户端（macOS / Windows）、终端界面和命令行（macOS / Windows / Linux）、手机（iOS / Android）、飞牛 fnOS 应用
 - **一键更新**：服务端发布新版本后，桌面客户端点“立即安装”即可（校验 SHA-256 后替换并自动重启），也可以开启自动更新
 
 ```
@@ -36,6 +37,11 @@
 | `meshnet-windows-amd64.zip` / `-arm64.zip` | Windows 免安装版：桌面客户端 `meshnet-gui.exe`、命令行 `meshnet.exe`、`wintun.dll`（客户端自动更新也用它） |
 | `meshnet-linux-amd64.tar.gz` / `-arm64.tar.gz` | Linux 命令行（含终端界面） |
 | `meshnet-server.tar.gz` | 服务端 `meshcontrol`（Linux amd64 / arm64）和一键安装脚本 |
+| `MeshNet-<版本>.apk` | Android 安装包（Android 8.0 及以上，已签名，arm64 / x86_64） |
+| `MeshNet-ios.ipa` | iOS 安装包（iOS 16 及以上，未签名，需要自行签名，见下文） |
+| `MeshNet-fnos-<版本>-x86.fpk` / `-arm.fpk` | 飞牛 fnOS 应用，在 fnOS 应用中心手动安装 |
+
+手机和飞牛 fnOS 客户端在各自的仓库开发，安装包也在各自仓库的 Releases 发布：[meshnet-ios](https://github.com/5ibug/meshnet-ios)、[meshnet-android](https://github.com/5ibug/meshnet-android)、[meshnet-fnos](https://github.com/5ibug/meshnet-fnos)。它们使用本仓库的 Go 核心，官网首页同样提供下载。
 
 macOS 版没有经过 Apple 公证，第一次打开（以及手动安装每个新版本后第一次打开）时系统会拦截：到“系统设置 → 隐私与安全性”点“仍要打开”。用客户端内的“立即安装”更新不会被拦截。Windows 安装程序同样没有代码签名，下载后运行时 SmartScreen 可能提示“已保护你的电脑”，点“更多信息 → 仍要运行”。Windows 桌面客户端需要 WebView2 运行时（Windows 10 / 11 一般已自带）。
 
@@ -56,7 +62,7 @@ macOS 版没有经过 Apple 公证，第一次打开（以及手动安装每个�
 sudo meshnet install     # 安装为系统服务（开机自启）
 sudo meshnet login       # 在浏览器中登录并批准本设备
 meshnet tui              # 终端界面：状态、设备列表、连接方式
-meshnet status           # 各设备是直连还是中继、延迟、流量（--json 输出给脚本）
+meshnet status           # 各设备是直连、中继还是空闲，延迟、流量（--json 输出给脚本）
 meshnet down / up        # 断开 / 重新连接
 meshnet set --advertise-routes 192.168.1.0/24   # 转发本机所在的局域网（见下文）
 sudo meshnet logout      # 把本设备从网络中移除
@@ -82,6 +88,14 @@ tar xzf meshnet.tar.gz && sudo ./meshnet-linux-amd64/meshnet install && sudo mes
 | macOS | launchd `net.meshnet.client` | `/usr/local/bin/meshnet` | `/var/log/meshnet.log` |
 | Linux | systemd `meshnet.service` | `/usr/local/bin/meshnet` | `journalctl -u meshnet -f` |
 | Windows | 服务 `MeshNet` | `C:\Program Files\MeshNet\` | `%ProgramData%\MeshNet\meshnet.log` |
+
+### 手机与 NAS
+
+- **Android**：下载 apk 后打开安装（系统询问是否允许浏览器安装应用时选择允许）。第一次连接时系统会请求创建 VPN 连接，同意即可。
+- **iOS**：ipa 没有签名，需要用付费的 Apple 开发者账号签名后安装：描述文件要开启 Network Extensions（Packet Tunnel）和 App Groups，签名时连同 `PlugIns` 里的 VPN 扩展一起签。免费 Apple ID 签名后能安装和登录，但无法连接，因为苹果只允许付费账号使用 VPN 扩展。详见 [meshnet-ios](https://github.com/5ibug/meshnet-ios)。
+- **飞牛 fnOS**：需要 fnOS 1.1.3100 及以上，用 NAS 管理员账号在应用中心选择“手动安装”并上传 fpk（Intel / AMD 处理器选 x86，ARM 处理器选 arm）。安装时会提示“未经验证应用”，确认继续即可：MeshNet 要以 root 运行才能创建虚拟网卡，按飞牛的规定不能上架应用中心。安装后在 fnOS 桌面打开 MeshNet 登录，还可以一键把 NAS 所在的局域网共享给其他设备（子网路由）。以前用命令行装过 MeshNet 的 NAS，先运行 `sudo meshnet uninstall` 卸载。
+
+登录方式和桌面端一样：在网页上登录账号、核对授权码后批准本设备。
 
 ### MagicDNS
 
@@ -169,13 +183,15 @@ sudo MESH_ADMIN=你的用户名 bash install-server.sh --cdn mesh.example.com 80
 
    GitHub Actions 会自动编译全部安装包，并创建带 `SHA256SUMS` 的 Release。也可以在 macOS 上运行 `./build.sh` 本地打包。
 
-2. 在管理后台“版本”页创建同名版本，填写更新说明（每行一条），为各平台上传安装包（或填写 Release 里的下载地址作为外部地址），然后发布。macOS 要上传两个文件：“macOS 安装镜像”上传 `.dmg`（首页下载用），“macOS 压缩包”上传 `.zip`（客户端自动更新用）。勾选“重要更新”时客户端不能跳过这个版本。
+2. 在管理后台“版本”页创建同名版本，填写更新说明（每行一条），为各平台上传安装包，然后发布。macOS 要上传两个文件：“macOS 安装镜像”上传 `.dmg`（首页下载用），“macOS 压缩包”上传 `.zip`（客户端自动更新用）。Android、iOS、飞牛 fnOS 的安装包来自各自仓库的 Release。勾选“重要更新”时客户端不能跳过这个版本。
+
+   安装包也可以放在对象存储或其他网站，在后台填写“外部地址”：保存时服务器会把文件下载一遍，记下大小和 SHA-256（填写了 SHA-256 时会核对是否一致）。之后首页和客户端直接从这个地址下载，适合用 CDN 或对象存储加速。
 
 3. 发布后首页立即显示新版本；客户端最多 6 小时检查一次，桌面客户端会弹出更新对话框，`meshnet status` / `meshnet tui` 会提示。开启了自动更新（`meshnet set --auto-update=true` 或桌面客户端底部的“自动更新”）的设备会自动下载安装。
 
-   自动安装要求安装包是 `build.sh` 打出的 `.zip` / `.tar.gz`，并带有 SHA-256：上传的文件自动计算，使用外部下载链接时需要同时填写 SHA-256。后台服务替换程序后退出，由 systemd / launchd / Windows 服务管理器重新启动；桌面客户端替换自身后重新打开。
+   自动安装要求安装包是 `build.sh` 打出的 `.zip` / `.tar.gz`，并带有 SHA-256（上传的文件和外部地址都会自动计算）。后台服务替换程序后退出，由 systemd / launchd / Windows 服务管理器重新启动；桌面客户端替换自身后重新打开。
 
-公开接口：`GET /api/release/latest?platform=darwin-arm64`（检查更新）、`GET /api/releases`（版本列表）、`GET /download/latest/<平台>`（跳转到最新安装包；平台为 `darwin-dmg`、`darwin`、`windows-amd64-setup`、`windows-arm64-setup`、`windows-amd64`、`windows-arm64`、`linux-amd64`、`linux-arm64`；`darwin-dmg` 和 `windows-*-setup` 只用于网页下载，客户端检查更新时拿到的是压缩包）。
+公开接口：`GET /api/release/latest?platform=darwin-arm64`（检查更新）、`GET /api/releases`（版本列表）、`GET /download/latest/<平台>`（跳转到最新安装包；平台为 `darwin-dmg`、`darwin`、`windows-amd64-setup`、`windows-arm64-setup`、`windows-amd64`、`windows-arm64`、`linux-amd64`、`linux-arm64`、`android`、`ios`、`fnos-x86`、`fnos-arm`；`darwin-dmg`、`windows-*-setup` 和 `fnos-*` 只用于网页下载，客户端检查更新时拿到的是压缩包）。
 
 ## 从源码编译
 
@@ -223,6 +239,8 @@ go test -race ./...
 | `tools/mkdmg` | 打包用：生成 macOS 拖拽安装镜像（背景图、图标位置、Finder 窗口设置） |
 | `internal/e2e` | 端到端测试 |
 
+相关仓库：[meshnet-ios](https://github.com/5ibug/meshnet-ios)（iOS，SwiftUI + Packet Tunnel 扩展）、[meshnet-android](https://github.com/5ibug/meshnet-android)（Android）、[meshnet-fnos](https://github.com/5ibug/meshnet-fnos)（飞牛 fnOS 应用）。
+
 ## P2P 直连如何工作
 
 1. 客户端用一个 UDP 端口（IPv4 / IPv6 双栈）收发所有直连流量，分别经 IPv4、IPv6 询问 STUN 获知公网地址，并尝试向路由器申请端口映射；连同本机网卡地址（包括 IPv6 全局地址）一起作为候选地址上报，服务端下发给同账号的其他设备。
@@ -237,7 +255,8 @@ go test -race ./...
 - 只支持 IPv4 虚拟地址，子网路由也只支持 IPv4 网段。
 - 服务端数据保存在单个 SQLite 文件中，只能单实例运行。中继节点不能替代主服务器：主服务器宕机时设备无法登录和同步网络信息。
 - 中继节点只支持 Linux + systemd（amd64 / arm64）。
-- 没有 Linux 桌面客户端；macOS / Windows 安装包没有代码签名。
+- 没有 Linux 桌面客户端；macOS / Windows 安装包没有代码签名，iOS 安装包需要用户自行签名。
+- 飞牛 fnOS 应用需要以 root 运行，不能上架 fnOS 应用中心，只能手动安装。
 - 自动更新只校验服务器提供的 SHA-256，安装包本身没有签名，请务必让服务器使用 HTTPS。Linux 只更新命令行客户端。
 
 ## 许可证
