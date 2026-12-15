@@ -552,7 +552,7 @@ function fileRow(rel, f) {
   const path = `/releases/${encodeURIComponent(rel.version)}/files/${f.platform}`;
   const cell = h("td", null);
   if (f.file) {
-    const meta = f.file.external ? "外部地址" : fmtBytes(f.file.size);
+    const meta = f.file.external ? [fmtBytes(f.file.size), "外部地址"].filter(Boolean).join("  ·  ") : fmtBytes(f.file.size);
     cell.append(
       h("a", { href: f.url, class: "file-link", rel: "noopener" }, f.file.name),
       h("span", { class: "cell-sub" }, meta + (f.file.sha256 ? `  ·  SHA-256 ${f.file.sha256.slice(0, 12)}…` : "")));
@@ -616,11 +616,12 @@ function upload(rel, f, file, cell) {
 async function linkExternal(rel, f) {
   const url = await ask({
     title: `${rel.version} · ${f.label}`,
-    text: "安装包放在对象存储或其他网站时，填写它的下载地址。首页和客户端会直接跳转到这个地址。",
+    text: "安装包放在对象存储或其他网站时，填写它的下载地址。保存时服务器会先下载一遍，算出文件大小和校验值；之后首页和客户端直接从这个地址下载。",
     ok: "保存地址",
     input: { label: "下载地址", value: f.file && f.file.external ? f.file.external : "https://" },
   });
   if (url == null) return;
+  toast("正在下载并校验，文件大时需要一会儿…");
   act(() => api("PUT", `/releases/${encodeURIComponent(rel.version)}/files/${f.platform}`, { url }), "已保存下载地址");
 }
 

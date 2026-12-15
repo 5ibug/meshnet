@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -81,6 +82,22 @@ func TestReleases(t *testing.T) {
 	if code := upload("0.2.0", "darwin-dmg", "MeshNet-macos.dmg", "dmg-bits", true); code != 200 {
 		t.Fatalf("上传安装镜像失败 %d", code)
 	}
+	// 登记外部地址时服务器会下载一遍算大小和校验值，这里换成假的下载
+	winSum := strings.Repeat("ab", 32)
+	oldFetch := fetchExternal
+	t.Cleanup(func() { fetchExternal = oldFetch })
+	fetchExternal = func(_ context.Context, link string) (int64, string, error) {
+		if link != "https://cdn.example.com/meshnet-windows-amd64.zip" {
+			return 0, "", errors.New("返回 404 Not Found")
+		}
+		return 1234, winSum, nil
+	}
+	if code, _ := a.do("PUT", "/admin/api/releases/0.2.0/files/windows-amd64", map[string]any{"url": "https://cdn.example.com/missing.zip"}, true); code != 400 {
+		t.Fatalf("下载不到的外部地址应被拒绝，实际 %d", code)
+	}
+	if code, _ := a.do("PUT", "/admin/api/releases/0.2.0/files/windows-amd64", map[string]any{"url": "https://cdn.example.com/meshnet-windows-amd64.zip", "sha256": strings.Repeat("0", 64)}, true); code != 400 {
+		t.Fatalf("校验值不一致应被拒绝，实际 %d", code)
+	}
 	if code, _ := a.do("PUT", "/admin/api/releases/0.2.0/files/windows-amd64", map[string]any{"url": "https://cdn.example.com/meshnet-windows-amd64.zip"}, true); code != 200 {
 		t.Fatalf("登记外部地址失败 %d", code)
 	}
@@ -123,6 +140,9 @@ func TestReleases(t *testing.T) {
 		res.Body.Close()
 		if li.URL != "https://cdn.example.com/meshnet-windows-amd64.zip" {
 			t.Fatalf("Windows 的更新包 = %q，应为 zip", li.URL)
+		}
+		if li.Size != 1234 || li.SHA256 != winSum {
+			t.Fatalf("外部地址的大小和校验值没有记下: %d %q", li.Size, li.SHA256)
 		}
 	}
 	if res, err := http.Get(ts.URL + "/download/latest/windows-amd64-setup"); err != nil {

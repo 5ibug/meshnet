@@ -1,6 +1,7 @@
 package control
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
@@ -423,7 +424,17 @@ func (s *Server) adminUploadFile(w http.ResponseWriter, r *http.Request, admin s
 		if !safeFileName.MatchString(name) {
 			name = platform
 		}
-		nf = &releaseFile{Platform: platform, Name: name, External: u.String(), SHA256: strings.ToLower(strings.TrimSpace(req.SHA256)), Uploaded: time.Now()}
+		// 服务器先把文件下载一遍，算出大小和校验值：首页要显示大小，客户端自动更新要核对校验值。
+		size, sum, err := fetchExternal(r.Context(), u.String())
+		if err != nil {
+			writeErr(w, http.StatusBadRequest, "无法下载该地址："+err.Error())
+			return
+		}
+		if want := strings.ToLower(strings.TrimSpace(req.SHA256)); want != "" && want != sum {
+			writeErr(w, http.StatusBadRequest, "下载到的文件校验值是 "+sum+"，与填写的不一致")
+			return
+		}
+		nf = &releaseFile{Platform: platform, Name: name, External: u.String(), Size: size, SHA256: sum, Uploaded: time.Now()}
 	} else {
 		name, _ := url.PathUnescape(r.Header.Get("X-File-Name"))
 		if !safeFileName.MatchString(name) {
@@ -480,6 +491,39 @@ func (s *Server) adminUploadFile(w http.ResponseWriter, r *http.Request, admin s
 	s.eventLocked("admin", "", fmt.Sprintf("管理员 %s 为版本 %s 上传了 %s 安装包 %s", admin, v, platform, nf.Name))
 	s.saveLocked()
 	writeJSON(w, http.StatusOK, nf)
+}
+
+// fetchExternal 下载外部地址的安装包，返回大小和 SHA-256（测试中替换）。
+var fetchExternal = func(ctx context.Context, link string) (int64, string, error) {
+	ctx, cancel := context.WithTimeout(ctx, 10*time.Minute)
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, link, nil)
+	if err != nil {
+		return 0, "", err
+	}
+	res, err := http.DefaultClient.Do(req)
+	if err != nil {
+		return 0, "", err
+	}
+	defer res.Body.Close()
+	if res.StatusCode != http.StatusOK {
+		return 0, "", fmt.Errorf("返回 %s", res.Status)
+	}
+	hash := sha256.New()
+	n, err := io.Copy(hash, io.LimitReader(res.Body, maxReleaseFile+1))
+	if err != nil {
+		return 0, "", err
+	}
+	if n == 0 {
+		return 0, "", errors.New("文件是空的")
+	}
+	if n > maxReleaseFile {
+		return 0, "", errors.New("文件太大（最大 512 MB）")
+	}
+	if res.ContentLength >= 0 && n != res.ContentLength {
+		return 0, "", fmt.Errorf("只下载到 %d / %d 字节", n, res.ContentLength)
+	}
+	return n, hex.EncodeToString(hash.Sum(nil)), nil
 }
 
 func saveUpload(dir, name string, body io.Reader) (int64, string, error) {
