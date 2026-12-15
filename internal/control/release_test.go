@@ -238,3 +238,24 @@ func TestReleases(t *testing.T) {
 		t.Fatalf("首页不可访问: %d %s", res.StatusCode, res.Header.Get("Content-Type"))
 	}
 }
+
+// 飞牛 fnOS 的应用包只用于网页下载：Linux 客户端检查更新时拿到的仍是 Linux 压缩包。
+func TestFnOSPlatform(t *testing.T) {
+	if !validPlatform("fnos-x86") || !validPlatform("fnos-arm") {
+		t.Fatal("应支持 fnOS 平台")
+	}
+	r := &releaseRec{Files: []*releaseFile{
+		{Platform: "fnos-x86", Name: "MeshNet-fnos-0.6.7-x86.fpk"},
+		{Platform: "fnos-arm", Name: "MeshNet-fnos-0.6.7-arm.fpk"},
+		{Platform: "linux-amd64", Name: "meshnet-linux-amd64.tar.gz"},
+	}}
+	if f := r.fileFor("linux-amd64"); f == nil || f.Platform != "linux-amd64" {
+		t.Fatalf("Linux 更新包不对: %+v", f)
+	}
+	if f := r.fileFor("linux-arm64"); f != nil {
+		t.Fatalf("没有 ARM Linux 包时不应给出 fnOS 包: %+v", f)
+	}
+	if f := r.fileFor("fnos-arm"); f == nil || f.Name != "MeshNet-fnos-0.6.7-arm.fpk" {
+		t.Fatalf("fnOS ARM 下载不对: %+v", f)
+	}
+}

@@ -77,6 +77,8 @@ const SHORT = {
   "windows-arm64": "Windows ARM",
   "linux-amd64": "Linux",
   "linux-arm64": "Linux ARM",
+  "fnos-x86": "飞牛 fnOS",
+  "fnos-arm": "飞牛 fnOS ARM",
   "android": "Android",
   "ios": "iOS",
 };
@@ -113,6 +115,7 @@ function renderDownloads(latest, mine) {
 
   $("#dl-android").hidden = !latest.files.some((f) => f.platform === "android");
   $("#dl-ios").hidden = !latest.files.some((f) => f.platform === "ios");
+  $("#dl-fnos").hidden = !latest.files.some((f) => f.platform.startsWith("fnos-"));
 
   const linux = mine?.platform.startsWith("linux") ? mine : latest.files.find((f) => f.platform === "linux-amd64") || latest.files.find((f) => f.platform.startsWith("linux"));
   $("#dl-cli").hidden = !linux;

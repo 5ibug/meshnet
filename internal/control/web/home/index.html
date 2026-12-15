@@ -90,6 +90,11 @@
       <h3>Android 安装</h3>
       <p>支持 Android 8.0 及以上。用手机浏览器下载后打开安装包，系统询问是否允许该浏览器安装应用时选择允许。首次连接时系统会请求创建 VPN 连接，同意即可。</p>
     </div>
+    <div class="cli" id="dl-fnos" hidden>
+      <h3>飞牛 fnOS 安装</h3>
+      <p>需要 fnOS 1.1.3100 及以上，用 NAS 管理员账号安装。Intel / AMD 处理器的 NAS 选 x86 包，ARM 处理器选 ARM 包。在应用中心选择手动安装并上传安装包，系统提示“未经验证应用”时确认继续：MeshNet 需要管理员权限创建虚拟网卡，按飞牛的规定不能上架应用中心。安装后在 fnOS 桌面打开 MeshNet 登录。</p>
+      <p>如果这台 NAS 之前用命令行安装过 MeshNet，先运行 <code>sudo meshnet uninstall</code> 卸载。</p>
+    </div>
     <div class="cli" id="dl-ios" hidden>
       <h3>iOS 自行签名安装</h3>
       <p>iOS 安装包没有签名，需要用付费的 Apple 开发者账号签名后安装（iOS 16 及以上）。免费 Apple ID 签名后可以安装和登录，但无法连接：苹果只允许付费账号使用 VPN 扩展。</p>

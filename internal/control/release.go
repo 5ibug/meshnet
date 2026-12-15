@@ -29,6 +29,8 @@ import (
 // windows-*-setup 同理是 Windows 安装程序，只用于网页下载；自动更新用同架构的 zip。
 // ios 是未签名的 ipa，用户用自己的付费开发者账号签名后安装（首页有签名说明）。
 // android 是正式签名的 apk（包含 arm64 与 x86_64），应用检查更新时按 android-arm64 等平台请求。
+// fnos-* 是飞牛私有云 fnOS 的应用包（fpk），在 fnOS 应用中心手动安装；只用于网页下载，
+// 包里的客户端按 linux-* 检查更新，与这里的平台名不冲突。
 var platforms = []struct{ ID, Name string }{
 	{"darwin-dmg", "macOS 安装镜像（Intel 与 Apple 芯片通用）"},
 	{"darwin", "macOS 压缩包（Intel 与 Apple 芯片通用，客户端自动更新用）"},
@@ -38,6 +40,8 @@ var platforms = []struct{ ID, Name string }{
 	{"windows-arm64", "Windows ARM64 压缩包（免安装，客户端自动更新用）"},
 	{"linux-amd64", "Linux x86_64"},
 	{"linux-arm64", "Linux ARM64"},
+	{"fnos-x86", "飞牛 fnOS 应用（x86，手动安装）"},
+	{"fnos-arm", "飞牛 fnOS 应用（ARM，手动安装）"},
 	{"android", "Android 安装包（apk）"},
 	{"ios", "iOS 安装包（未签名 ipa，需要自行签名）"},
 }
