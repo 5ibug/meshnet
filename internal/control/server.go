@@ -808,6 +808,12 @@ func (s *Server) handleReport(w http.ResponseWriter, r *http.Request) {
 		s.saveLocked()
 	}
 	s.setAdvertisedLocked(d, req.Routes)
+	if req.OS != "" && req.OS != d.OS && protocol.ValidOS(req.OS) {
+		// 系统标识变了（如飞牛 fnOS 应用开始报 "fnos"）：更新并通知其他设备，图标随之改变
+		d.OS = req.OS
+		s.saveLocked()
+		s.bumpLocked(d.User)
+	}
 	// 候选地址变化才需要通知其他设备（连接方式变化只用于后台展示）
 	if old == nil || !sameAddrs(old.Endpoints, req.Endpoints) || old.HomeRelay != req.HomeRelay {
 		s.bumpLocked(d.User)

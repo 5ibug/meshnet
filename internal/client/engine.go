@@ -155,7 +155,7 @@ func EnsureLogin(ctx context.Context, o *Options) (*State, error) {
 			User:     st.User,
 			Password: pw,
 			Hostname: hostname,
-			OS:       runtime.GOOS,
+			OS:       deviceOS(),
 			NodeKey:  st.PrivateKey.Public(),
 		})
 	} else {
@@ -175,11 +175,20 @@ func EnsureLogin(ctx context.Context, o *Options) (*State, error) {
 	return st, nil
 }
 
+// deviceOS 返回上报给服务器的系统。环境变量 MESHNET_OS 可以指定（只接受认得的值），
+// 飞牛 fnOS 应用用它报 "fnos"，网页上显示为 NAS；没有设置时为 runtime.GOOS。
+func deviceOS() string {
+	if v := os.Getenv("MESHNET_OS"); protocol.ValidOS(v) {
+		return v
+	}
+	return runtime.GOOS
+}
+
 // browserLogin 发起浏览器授权，等待用户在网页上批准后返回登录结果。
 func browserLogin(ctx context.Context, o *Options, st *State, hostname string) (*protocol.RegisterResponse, error) {
 	start, err := AuthStart(ctx, st.Server, protocol.AuthStartRequest{
 		Hostname: hostname,
-		OS:       runtime.GOOS,
+		OS:       deviceOS(),
 		NodeKey:  st.PrivateKey.Public(),
 	})
 	if err != nil {
@@ -508,7 +517,7 @@ func (e *engine) reportLoop(ctx context.Context, st *State, trigger <-chan struc
 	var lastAt time.Time
 	report := func() {
 		req := protocol.ReportRequest{Endpoints: e.ms.Endpoints(), NAT: e.ms.NAT(), IPv6: e.ms.IPv6(), Routes: e.advertised(), Peers: e.ms.PeerStatus(), PortMap: e.ms.PortMap(), Version: e.status.version,
-			HomeRelay: e.rc.Home(), RelayLatency: e.rc.Latencies()}
+			HomeRelay: e.rc.Home(), RelayLatency: e.rc.Latencies(), OS: deviceOS()}
 		if req.Endpoints == nil {
 			req.Endpoints = []netip.AddrPort{}
 		}

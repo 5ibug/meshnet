@@ -59,7 +59,7 @@ async function act(fn, okMsg) {
 
 const copy = (text) => act(() => api("POST", "/copy", { text }), "已复制 " + text);
 
-const OS = { darwin: "macOS", windows: "Windows", linux: "Linux", ios: "iOS", android: "Android" };
+const OS = { darwin: "macOS", windows: "Windows", linux: "Linux", ios: "iOS", android: "Android", fnos: "飞牛 fnOS" };
 const NAT = { none: "无（公网 IP）", easy: "锥型", hard: "对称型" };
 
 function fmtBytes(n) {
@@ -288,7 +288,7 @@ function peerRow(p) {
   const dns = h("button", { class: "address dns" });
   setAddress(ip, p.ip, "虚拟 IP");
   setAddress(dns, p.dns_name, "域名");
-  const osIcon = { darwin: "laptop", linux: "relays" }[p.os] || "devices";
+  const osIcon = { darwin: "laptop", linux: "relays", ios: "phone", android: "phone", fnos: "nas" }[p.os] || "devices";
   return h("li", { class: "peer" + (p.online ? "" : " off") },
     h("span", { class: "device-icon" }, icon(osIcon)),
     h("div", null, h("div", { class: "peer-name" }, p.name),

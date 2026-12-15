@@ -23,6 +23,19 @@ import (
 //
 // 除 register 外，所有请求都带 Authorization: Bearer <设备令牌>。
 
+// OS 是设备上报的系统。一般就是 Go 的 runtime.GOOS；在飞牛 fnOS 上运行的客户端报 "fnos"，
+// 让网页把它显示成 NAS。
+const OSFnOS = "fnos"
+
+// ValidOS 报告 s 是否是认得的设备系统。
+func ValidOS(s string) bool {
+	switch s {
+	case "darwin", "windows", "linux", "ios", "android", OSFnOS:
+		return true
+	}
+	return false
+}
+
 type RegisterRequest struct {
 	User     string     `json:"user"`
 	Password string     `json:"password"`
@@ -153,6 +166,9 @@ type ReportRequest struct {
 	HomeRelay int `json:"home_relay,omitempty"`
 	// RelayLatency 是本机到各中继区域的延迟（毫秒，键为区域 ID），只用于管理后台展示。
 	RelayLatency map[int]float64 `json:"relay_latency,omitempty"`
+	// OS 是本机系统（同 RegisterRequest.OS）。登录后系统标识变了（例如飞牛 fnOS 应用升级后开始报 "fnos"），
+	// 服务端据此更新，不必重新登录。
+	OS string `json:"os,omitempty"`
 }
 
 // RelayTicketResponse 是 POST /api/relay-ticket 的响应：客户端用票据连接独立中继节点。

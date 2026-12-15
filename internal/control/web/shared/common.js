@@ -85,7 +85,9 @@ function cmpVer(a, b) {
   return x.pre < y.pre ? -1 : 1;
 }
 
-const OS_NAMES = { darwin: "macOS", windows: "Windows", linux: "Linux", ios: "iOS", android: "Android" };
+const OS_NAMES = { darwin: "macOS", windows: "Windows", linux: "Linux", ios: "iOS", android: "Android", fnos: "飞牛 fnOS" };
+// 设备图标：手机、NAS，其余是电脑
+const deviceIcon = (os) => ({ ios: "phone", android: "phone", fnos: "nas" })[os] || "devices";
 const osName = (os) => OS_NAMES[os] || os || "未知系统";
 
 let toastTimer;
@@ -275,7 +277,7 @@ $("#device-status").addEventListener("change", filterDevices);
 
 function deviceIdentity(d, showVersion = false) {
   const os = osName(d.os) + (showVersion && d.version ? " · v" + d.version : "");
-  return h("td", null, h("div", { class: "device-name" }, icon("devices"),
+  return h("td", null, h("div", { class: "device-name" }, icon(deviceIcon(d.os)),
     h("div", null, h("strong", null, d.name), h("span", { class: "cell-sub" }, os),
       d.dns_name ? address(d.dns_name, "域名") : null, routesInfo(d))));
 }
@@ -440,7 +442,7 @@ function drawTopology(svg, devs, links) {
     nodes.append(s("g", { class: "topo-node", transform: `translate(${x} ${y})`, "text-anchor": anchor },
       s("title", null, tip.join("\n")),
       s("circle", { r: 19, class: d.online ? "n-on" : "n-off" }),
-      d.online ? s("use", { class: "icon", href: "/assets/icons.svg#devices", x: -10, y: -10, width: 20, height: 20 }) : null,
+      d.online ? s("use", { class: "icon", href: "/assets/icons.svg#" + deviceIcon(d.os), x: -10, y: -10, width: 20, height: 20 }) : null,
       s("text", { x: lx, y: ly, class: "label" + (d.online ? "" : " off") }, shortName(d.name, side ? 10 : 13)),
       s("text", { x: lx, y: ly + 17, class: "sub" }, d.ip)));
   }

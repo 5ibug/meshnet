@@ -566,6 +566,8 @@ func osName(s string) string {
 		return "iOS"
 	case "android":
 		return "Android"
+	case "fnos":
+		return "飞牛 fnOS"
 	}
 	return s
 }

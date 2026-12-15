@@ -129,3 +129,41 @@ func TestSubnetRoutes(t *testing.T) {
 		t.Fatalf("停用后不应下发: %v", r)
 	}
 }
+
+// 已登录的设备在上报里改了系统标识（飞牛 fnOS 应用升级后开始报 "fnos"）：服务端更新，其他设备看到新的系统。
+func TestReportUpdatesOS(t *testing.T) {
+	srv, err := New(Options{Logf: t.Logf})
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv.CreateUser("alice", "alicepass", false)
+	ts := httptest.NewServer(srv)
+	defer ts.Close()
+	nas, _, _ := registerDevice(t, ts.URL, "alice", "alicepass", "nas")
+	pc, _, _ := registerDevice(t, ts.URL, "alice", "alicepass", "pc")
+	osOf := func() string {
+		for _, p := range fetchNetMap(t, ts.URL, pc).Peers {
+			if p.Name == "nas" {
+				return p.OS
+			}
+		}
+		return ""
+	}
+	if got := osOf(); got != "linux" {
+		t.Fatalf("登录时的系统 = %q", got)
+	}
+	ep := []netip.AddrPort{netip.MustParseAddrPort("192.168.1.5:41700")}
+	for _, c := range []struct{ os, want string }{
+		{"fnos", "fnos"},   // 认得的值：更新
+		{"", "fnos"},       // 旧客户端不带这个字段：不变
+		{"haiku", "fnos"},  // 不认得的值：忽略
+		{"linux", "linux"}, // 改回来也可以
+	} {
+		if code := report(t, ts.URL, nas, protocol.ReportRequest{Endpoints: ep, OS: c.os}); code != http.StatusNoContent {
+			t.Fatalf("上报失败 %d", code)
+		}
+		if got := osOf(); got != c.want {
+			t.Fatalf("上报 os=%q 后系统 = %q，应为 %q", c.os, got, c.want)
+		}
+	}
+}
