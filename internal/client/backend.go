@@ -335,6 +335,24 @@ type Prefs struct {
 	AutoUpdate      *bool           `json:"auto_update,omitempty"`
 }
 
+// UnmarshalJSON 把显式的 "advertise_routes": null 当作清空子网路由。
+// 旧版命令行和桌面客户端清空网段时发送的就是 null，按默认规则会被当成"不修改"，导致网段删不掉。
+func (p *Prefs) UnmarshalJSON(b []byte) error {
+	type plain Prefs
+	if err := json.Unmarshal(b, (*plain)(p)); err != nil {
+		return err
+	}
+	if p.AdvertiseRoutes == nil {
+		var raw map[string]json.RawMessage
+		if json.Unmarshal(b, &raw) == nil {
+			if _, ok := raw["advertise_routes"]; ok {
+				p.AdvertiseRoutes = &[]netip.Prefix{}
+			}
+		}
+	}
+	return nil
+}
+
 // SetPrefs 修改设置：保存到状态文件，正在连接时立即生效。
 func (b *Backend) SetPrefs(p Prefs) error {
 	st, err := LoadState(b.o.StatePath)

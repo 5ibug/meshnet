@@ -340,6 +340,10 @@ func (c *LocalClient) Down(ctx context.Context) error { return c.do(ctx, "POST",
 
 // SetPrefs 修改设置（子网路由），返回修改后的状态。
 func (c *LocalClient) SetPrefs(ctx context.Context, p Prefs) (*Status, error) {
+	if p.AdvertiseRoutes != nil && *p.AdvertiseRoutes == nil {
+		// 清空网段要发送 []：nil 切片会编码成 null，旧版后台服务会把它当成"不修改"
+		p.AdvertiseRoutes = &[]netip.Prefix{}
+	}
 	var st Status
 	if err := c.do(ctx, "POST", "/prefs", p, &st); err != nil {
 		return nil, err
