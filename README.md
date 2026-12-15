@@ -93,7 +93,7 @@ tar xzf meshnet.tar.gz && sudo ./meshnet-linux-amd64/meshnet install && sudo mes
 
 - **Android**：下载 apk 后打开安装（系统询问是否允许浏览器安装应用时选择允许）。第一次连接时系统会请求创建 VPN 连接，同意即可。
 - **iOS**：ipa 没有签名，需要用付费的 Apple 开发者账号签名后安装：描述文件要开启 Network Extensions（Packet Tunnel）和 App Groups，签名时连同 `PlugIns` 里的 VPN 扩展一起签。免费 Apple ID 签名后能安装和登录，但无法连接，因为苹果只允许付费账号使用 VPN 扩展。详见 [meshnet-ios](https://github.com/5ibug/meshnet-ios)。
-- **飞牛 fnOS**：需要 fnOS 1.1.3100 及以上，用 NAS 管理员账号在应用中心选择“手动安装”并上传 fpk（Intel / AMD 处理器选 x86，ARM 处理器选 arm）。安装时会提示“未经验证应用”，确认继续即可：MeshNet 要以 root 运行才能创建虚拟网卡，按飞牛的规定不能上架应用中心。安装后在 fnOS 桌面打开 MeshNet 登录，还可以一键把 NAS 所在的局域网共享给其他设备（子网路由）。以前用命令行装过 MeshNet 的 NAS，先运行 `sudo meshnet uninstall` 卸载。
+- **飞牛 fnOS**：需要 fnOS 1.1.3100 及以上，用 NAS 管理员账号在应用中心选择“手动安装”并上传 fpk（Intel / AMD 处理器选 x86，ARM 处理器选 arm）。安装包带飞牛开发者签名；如果提示“未经验证应用”，确认继续即可。安装后在 fnOS 桌面打开 MeshNet 登录，还可以一键把 NAS 所在的局域网共享给其他设备（子网路由）。以前用命令行装过 MeshNet 的 NAS，先运行 `sudo meshnet uninstall` 卸载；装过旧包名（2026-12-15 之前下载的）飞牛安装包的，先在应用中心卸载旧的 MeshNet，再装新包并重新登录。
 
 登录方式和桌面端一样：在网页上登录账号、核对授权码后批准本设备。
 
@@ -256,7 +256,7 @@ go test -race ./...
 - 服务端数据保存在单个 SQLite 文件中，只能单实例运行。中继节点不能替代主服务器：主服务器宕机时设备无法登录和同步网络信息。
 - 中继节点只支持 Linux + systemd（amd64 / arm64）。
 - 没有 Linux 桌面客户端；macOS / Windows 安装包没有代码签名，iOS 安装包需要用户自行签名。
-- 飞牛 fnOS 应用需要以 root 运行，不能上架 fnOS 应用中心，只能手动安装。
+- 飞牛 fnOS 应用目前只能在应用中心手动安装。
 - 自动更新只校验服务器提供的 SHA-256，安装包本身没有签名，请务必让服务器使用 HTTPS。Linux 只更新命令行客户端。
 
 ## 许可证
