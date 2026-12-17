@@ -14,6 +14,8 @@
   <symbol id="copy" viewBox="0 0 24 24"><rect x="8" y="8" width="13" height="13" rx="2"/><path d="M15 5V4a1 1 0 0 0-1-1H5a2 2 0 0 0-2 2v9q0 1 2 1"/></symbol>
   <symbol id="logout" viewBox="0 0 24 24"><path d="M10 3H4v18h6m0-9h11m-5-5 5 5-5 5"/></symbol>
   <symbol id="refresh" viewBox="0 0 24 24"><path d="M20 10a8 8 0 1 0-.5 6M20 4v6h-6"/></symbol>
+  <symbol id="bell" viewBox="0 0 24 24"><path d="M6 16v-5a6 6 0 0 1 12 0v5l2 2H4Zm4 4.5a2.2 2.2 0 0 0 4 0"/></symbol>
+  <symbol id="pulse" viewBox="0 0 24 24"><path d="M3 12h4l2-6 4 12 2-6h6"/></symbol>
   <symbol id="plus" viewBox="0 0 24 24"><path d="M5 12h14M12 5v14"/></symbol>
   <symbol id="search" viewBox="0 0 24 24"><circle cx="10" cy="10" r="7"/><path d="m15 15 6 6"/></symbol>
   <symbol id="external" viewBox="0 0 24 24"><path d="M13 4h7v7M20 4 10 14M9 5H5a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-4"/></symbol>

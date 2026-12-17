@@ -18,6 +18,9 @@ import (
 var ErrUnauthorized = errors.New("登录已失效，请重新登录")
 
 // errRemoved 是向控制面确认令牌已失效（已清除本地令牌）后 Run 返回的错误。
+// errReconfigure 是本机虚拟 IP 或网段变化、需要重新创建虚拟网卡时 Run 返回的错误（Backend 立即重连）。
+var errReconfigure = errors.New("虚拟 IP 已变化，需要重新连接")
+
 var errRemoved = fmt.Errorf("%w（本设备可能已在网页上被移除）", ErrUnauthorized)
 
 var httpClient = &http.Client{Timeout: 45 * time.Second} // 大于服务端长轮询的 25 秒
@@ -168,4 +171,32 @@ func doJSON(ctx context.Context, method, server, path, token string, body *bytes
 		return nil
 	}
 	return json.NewDecoder(resp.Body).Decode(out)
+}
+
+// FetchMessages 获取公告列表与本机的已读状态。
+func FetchMessages(ctx context.Context, server, token string) (*protocol.MessagesResponse, error) {
+	var resp protocol.MessagesResponse
+	if err := doJSON(ctx, "GET", server, "/api/messages", token, nil, &resp); err != nil {
+		return nil, err
+	}
+	return &resp, nil
+}
+
+// MarkMessagesRead 把公告标记为已读（ids 为空表示全部）。
+func MarkMessagesRead(ctx context.Context, server, token string, ids []int64) error {
+	body, _ := json.Marshal(protocol.MessagesReadRequest{IDs: ids})
+	err := doJSON(ctx, "POST", server, "/api/messages/read", token, bytes.NewReader(body), nil)
+	if errors.Is(err, errNoContent) {
+		return nil
+	}
+	return err
+}
+
+// FetchLinks 获取同账号设备之间的连接情况（各设备最近一次上报）。
+func FetchLinks(ctx context.Context, server, token string) (*protocol.LinksResponse, error) {
+	var resp protocol.LinksResponse
+	if err := doJSON(ctx, "GET", server, "/api/links", token, nil, &resp); err != nil {
+		return nil, err
+	}
+	return &resp, nil
 }

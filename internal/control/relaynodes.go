@@ -53,6 +53,8 @@ type relayNodeRec struct {
 	Hostname    string    `json:"hostname,omitempty"` // 加入时节点上报的主机名
 	Created     time.Time `json:"created"`
 	STUNPort    int       `json:"stun_port"` // 0 表示不提供 STUN
+	// Owner 不为空时是用户在用户面板中添加的自建节点：只下发给该账号的设备，也只接受该账号的票据。
+	Owner string `json:"owner,omitempty"`
 }
 
 // DefaultRelaySTUNPort 是新节点默认的 STUN 端口。
@@ -147,13 +149,15 @@ func (s *Server) handleRelayTicket(w http.ResponseWriter, r *http.Request) {
 
 // kick 断开设备的所有中继连接：内置中继立即断开，独立节点在下次心跳时断开（票据同时作废）。
 // 调用时不能持有 s.mu。
-func (s *Server) kick(k key.Public) {
+func (s *Server) kick(k key.Public, user string) {
 	s.relay.Kick(k)
 	s.mu.Lock()
 	if s.revoked == nil {
 		s.revoked = map[key.Public]time.Time{}
+		s.revokedUser = map[key.Public]string{}
 	}
 	s.revoked[k] = time.Now()
+	s.revokedUser[k] = user
 	s.mu.Unlock()
 }
 
@@ -255,12 +259,17 @@ func (s *Server) handleRelayHeartbeat(w http.ResponseWriter, r *http.Request) {
 	}
 	s.checkRelaysLocked()
 
-	resp := protocol.RelayHeartbeatResponse{Region: n.region(), Enabled: n.Enabled, TicketKey: s.ticketPublicKey()}
+	resp := protocol.RelayHeartbeatResponse{Region: n.region(), Enabled: n.Enabled, TicketKey: s.ticketPublicKey(), User: n.Owner}
 	resp.Update = s.relayUpdateFor(r, req.Version, req.Arch)
 	cutoff := time.Now().Add(-revokeKeep)
 	for k, t := range s.revoked {
 		if t.Before(cutoff) {
 			delete(s.revoked, k)
+			delete(s.revokedUser, k)
+			continue
+		}
+		// 用户自建的节点只接受本账号的票据，只需要（也只应该看到）本账号设备的吊销记录
+		if n.Owner != "" && s.revokedUser[k] != n.Owner {
 			continue
 		}
 		resp.Revoked = append(resp.Revoked, protocol.RelayRevocation{NodeKey: k, Time: t})
@@ -279,13 +288,24 @@ func (s *Server) relayAliveLocked(n *relayNodeRec) bool {
 	return strings.HasPrefix(n.URL, "http://") || (st.tls != nil && st.tls.Pin != "")
 }
 
-// relayRegionsLocked 返回下发给客户端的中继区域（只有区域 1 时返回 nil，网络地图与旧版本保持一致）。
-func (s *Server) relayRegionsLocked() []protocol.RelayRegion {
-	var out []protocol.RelayRegion
+// relayRegionsLocked 返回下发给某账号设备的中继区域（只有区域 1 时返回 nil，网络地图与旧版本保持一致）。
+// 账号有在线的自建节点时只用自建节点，主服务器的内置中继始终保留作兜底；否则用管理员部署的公共节点。
+func (s *Server) relayRegionsLocked(user string) []protocol.RelayRegion {
+	var own, public []protocol.RelayRegion
 	for _, n := range s.relayNodes {
-		if s.relayAliveLocked(n) {
-			out = append(out, s.clientRegionLocked(n))
+		if !s.relayAliveLocked(n) {
+			continue
 		}
+		switch n.Owner {
+		case "":
+			public = append(public, s.clientRegionLocked(n))
+		case user:
+			own = append(own, s.clientRegionLocked(n))
+		}
+	}
+	out := public
+	if len(own) > 0 {
+		out = own
 	}
 	if len(out) == 0 {
 		return nil
@@ -297,8 +317,17 @@ func (s *Server) relayRegionsLocked() []protocol.RelayRegion {
 // checkRelaysLocked 在可用节点集合变化时通知所有设备更新网络地图。
 func (s *Server) checkRelaysLocked() {
 	sig := ""
-	for _, r := range s.relayRegionsLocked() {
-		sig += fmt.Sprintf("%d|%s|%s|%s|%s|%d;", r.ID, r.Code, r.Name, r.URL, r.TLSPin, r.STUNPort)
+	ids := make([]int, 0, len(s.relayNodes))
+	for id, n := range s.relayNodes {
+		if s.relayAliveLocked(n) {
+			ids = append(ids, id)
+		}
+	}
+	sort.Ints(ids)
+	for _, id := range ids {
+		n := s.relayNodes[id]
+		r := s.clientRegionLocked(n)
+		sig += fmt.Sprintf("%d|%s|%s|%s|%s|%d|%s;", r.ID, r.Code, r.Name, r.URL, r.TLSPin, r.STUNPort, n.Owner)
 	}
 	if sig == s.relaySig {
 		return
@@ -363,6 +392,7 @@ type adminRelay struct {
 	Name        string             `json:"name"`
 	URL         string             `json:"url"`
 	Builtin     bool               `json:"builtin,omitempty"`
+	Owner       string             `json:"owner,omitempty"` // 用户自建节点的账号
 	Enabled     bool               `json:"enabled"`
 	Joined      bool               `json:"joined"`
 	Online      bool               `json:"online"`
@@ -423,7 +453,7 @@ func (s *Server) adminRelaysLocked() []adminRelay {
 	sort.Ints(ids)
 	for _, id := range ids {
 		n := s.relayNodes[id]
-		ar := adminRelay{ID: n.ID, Code: n.Code, Name: n.Name, URL: n.URL, Enabled: n.Enabled, Joined: n.SecretHash != "",
+		ar := adminRelay{ID: n.ID, Code: n.Code, Name: n.Name, URL: n.URL, Enabled: n.Enabled, Joined: n.SecretHash != "", Owner: n.Owner,
 			Hostname: n.Hostname, HomeDevices: homes[n.ID], Latency: latency[n.ID], STUNPort: n.STUNPort}
 		ar.Port, _ = relayURLPort(n.URL)
 		if n.JoinHash != "" && time.Now().Before(n.JoinExpires) {
@@ -528,12 +558,7 @@ func (s *Server) adminCreateRelay(w http.ResponseWriter, r *http.Request, admin 
 		writeErr(w, http.StatusConflict, msg)
 		return
 	}
-	id := protocol.RelayRegionControl + 1
-	for x := range s.relayNodes {
-		if x >= id {
-			id = x + 1
-		}
-	}
+	id := s.nextRelayIDLocked()
 	n := &relayNodeRec{ID: id, Code: *in.Code, Name: *in.Name, URL: *in.URL, Enabled: true, Created: time.Now(), STUNPort: DefaultRelaySTUNPort}
 	if in.STUNPort != nil {
 		n.STUNPort = *in.STUNPort
@@ -554,13 +579,30 @@ func (s *Server) relayConflictLocked(self int, code, u *string) string {
 			continue
 		}
 		if code != nil && x.Code == *code {
+			if x.Owner != "" {
+				return "代号已被用户自建的节点使用"
+			}
 			return "代号已被节点 " + x.Name + " 使用"
 		}
 		if u != nil && x.URL == *u {
+			if x.Owner != "" {
+				return "这个地址已经被其他节点使用"
+			}
 			return "地址已被节点 " + x.Name + " 使用"
 		}
 	}
 	return ""
+}
+
+// nextRelayIDLocked 返回新节点的 ID。
+func (s *Server) nextRelayIDLocked() int {
+	id := protocol.RelayRegionControl + 1
+	for x := range s.relayNodes {
+		if x >= id {
+			id = x + 1
+		}
+	}
+	return id
 }
 
 func (s *Server) newJoinTokenLocked(n *relayNodeRec) string {
@@ -577,8 +619,7 @@ type relayJoinInfo struct {
 }
 
 func (s *Server) joinInfoLocked(r *http.Request, n *relayNodeRec, token string) relayJoinInfo {
-	base := s.baseURL(r)
-	cmd := fmt.Sprintf("curl -fsSL %s/relay/install.sh | sudo bash -s -- --join %s", base, token)
+	cmd := s.joinCommand(r, token)
 	var ar adminRelay
 	for _, x := range s.adminRelaysLocked() {
 		if x.ID == n.ID {
@@ -586,6 +627,10 @@ func (s *Server) joinInfoLocked(r *http.Request, n *relayNodeRec, token string) 
 		}
 	}
 	return relayJoinInfo{Relay: ar, Token: token, Command: cmd, Expires: n.JoinExpires}
+}
+
+func (s *Server) joinCommand(r *http.Request, token string) string {
+	return fmt.Sprintf("curl -fsSL %s/relay/install.sh | sudo bash -s -- --join %s", s.baseURL(r), token)
 }
 
 func (s *Server) relayByPathLocked(w http.ResponseWriter, r *http.Request) *relayNodeRec {

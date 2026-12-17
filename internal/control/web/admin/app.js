@@ -85,7 +85,7 @@ $("#logout").addEventListener("click", async () => {
 
 // ---------- 路由与刷新 ----------
 
-const PAGES = ["overview", "devices", "users", "relays", "releases", "settings"];
+const PAGES = ["overview", "devices", "users", "relays", "messages", "releases", "settings"];
 let current = "overview";
 let pollTimer = null;
 
@@ -119,6 +119,7 @@ async function refresh() {
     else if (current === "devices") renderDeviceList(await api("GET", "/devices"));
     else if (current === "users") renderUsers(await api("GET", "/users"));
     else if (current === "relays") renderRelays(await api("GET", "/relays"));
+    else if (current === "messages") renderMessages(await api("GET", "/messages"));
     else if (current === "releases") renderReleases(await api("GET", "/releases"));
     else if (current === "settings") renderSettings(await api("GET", "/settings"));
   } catch (e) {
@@ -148,6 +149,7 @@ function renderOverview(o) {
     ...row("账号总数", h("a", { href: "#users" }, o.users)),
     ...row("管理员", o.admins),
     ...row("离线设备", o.devices - o.online),
+    ...row("机器数（按设备标识去重）", o.machines ?? "—"),
     ...row("开放注册", h("a", { href: "#settings" }, o.allow_signup ? "已开启" : "已关闭")),
   );
 
@@ -319,7 +321,8 @@ function renderRelays(d) {
     if (r.update_to) notes.push(h("span", { class: "cell-sub" }, `正在自动升级到 ${r.update_to}`));
     if (r.update_error) notes.push(h("span", { class: "cell-warn", title: r.update_error }, "升级失败：" + r.update_error));
     return h("tr", null,
-      h("td", null, r.name, sub.map((line) => h("span", { class: "cell-sub" }, line))),
+      h("td", null, r.name, r.owner ? h("span", { class: "owner-tag", title: "用户自建的节点，只给该账号的设备使用" }, "用户 " + r.owner) : null,
+        sub.map((line) => h("span", { class: "cell-sub" }, line))),
       h("td", null, relayState(r), notes),
       h("td", null, relayPorts(r)),
       h("td", null, relayCert(r)),
@@ -424,6 +427,79 @@ async function deleteRelay(r) {
     ok: "删除节点", danger: true,
   });
   if (ok) act(() => api("DELETE", `/relays/${r.id}`), `已删除 ${r.name}`);
+}
+
+// ---------- 公告 ----------
+
+const KIND_NAMES = { popup: "强制公告", notice: "普通消息" };
+
+function renderMessages(d) {
+  const msgs = d.messages || [];
+  $("#message-sub").textContent = `共 ${d.machines} 台机器（按设备标识去重）`;
+  $("#messages-empty").hidden = msgs.length > 0;
+  $("#message-list").replaceChildren(...msgs.map((m) => {
+    const pct = d.machines ? Math.min(100, Math.round(m.reads * 100 / d.machines)) : 0;
+    return h("article", { class: "panel message-card" + (m.kind === "popup" ? " popup" : "") },
+      h("header", null,
+        h("span", { class: "kind-tag" }, KIND_NAMES[m.kind] || m.kind),
+        h("h3", null, m.title),
+        h("div", { class: "message-actions" },
+          h("button", { class: "btn-text", onclick: () => editMessage(m) }, "编辑"),
+          h("button", { class: "btn-text danger", onclick: () => deleteMessage(m) }, "删除"))),
+      m.body ? h("p", { class: "message-body" }, m.body) : null,
+      h("footer", null,
+        h("span", null, `${m.author} 发布于 ${fmtTime(m.created)}`),
+        h("span", { class: "read-meter", title: "已读的机器数 / 机器总数" },
+          h("progress", { class: "read-bar", max: 100, value: pct }),
+          `${m.reads} / ${d.machines} 台已读`)));
+  }));
+}
+
+$("#create-message").addEventListener("submit", (e) => {
+  e.preventDefault();
+  const f = e.target;
+  const kind = f.kind.value;
+  act(async () => {
+    await api("POST", "/messages", { kind, title: f.title.value, body: f.body.value });
+    f.reset();
+  }, kind === "popup" ? "强制公告已发布" : "消息已发布");
+});
+
+let editingMessage = null;
+
+function editMessage(m) {
+  editingMessage = m;
+  const f = $("#message-edit-form");
+  f.kind.value = m.kind;
+  f.title.value = m.title;
+  f.body.value = m.body;
+  $("#message-dialog-error").textContent = "";
+  $("#message-dialog").showModal();
+  f.title.focus();
+}
+
+$("#message-cancel").addEventListener("click", () => $("#message-dialog").close());
+
+$("#message-edit-form").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const f = e.target;
+  try {
+    await api("PATCH", `/messages/${editingMessage.id}`, { kind: f.kind.value, title: f.title.value, body: f.body.value });
+    $("#message-dialog").close("ok");
+    toast("已保存");
+    refresh();
+  } catch (err) {
+    if (!(err instanceof AuthError)) $("#message-dialog-error").textContent = err.message;
+  }
+});
+
+async function deleteMessage(m) {
+  const ok = await ask({
+    title: `删除公告“${m.title}”？`,
+    text: "客户端的消息中心里也会随之消失，已读记录一并删除。",
+    ok: "删除", danger: true,
+  });
+  if (ok) act(() => api("DELETE", `/messages/${m.id}`), "已删除");
 }
 
 // ---------- 账号 ----------

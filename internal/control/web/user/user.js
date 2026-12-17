@@ -180,7 +180,7 @@ $("#auth-deny").addEventListener("click", () => decide(false));
 
 // ---------- 路由与刷新 ----------
 
-const PAGES = ["devices", "account"];
+const PAGES = ["devices", "network", "account"];
 let pollTimer = null;
 
 function currentTab() {
@@ -197,7 +197,7 @@ async function route() {
     else a.removeAttribute("aria-current");
   }
   stopPolling();
-  if (tab === "devices") pollTimer = setInterval(() => { if (!document.hidden) refresh(); }, 5000);
+  if (tab === "devices" || tab === "network") pollTimer = setInterval(() => { if (!document.hidden) refresh(); }, tab === "devices" ? 5000 : 10000);
   await refresh();
 }
 
@@ -214,8 +214,11 @@ async function refresh() {
     if (currentTab() === "devices") {
       await loadLatest();
       renderDevices(await api("GET", "/devices"));
-    }
-    else renderAccount();
+    } else if (currentTab() === "network") {
+      const [net, relays] = await Promise.all([api("GET", "/network"), api("GET", "/relays")]);
+      renderNetwork(net);
+      renderMyRelays(relays);
+    } else renderAccount();
   } catch (e) {
     if (!(e instanceof AuthError)) toast(e.message, true);
   }
@@ -304,6 +307,174 @@ async function removeDevice(d) {
     ok: "移除设备", danger: true,
   });
   if (ok) act(() => api("DELETE", "/devices/" + encodeURIComponent(d.id)), `已移除设备 ${d.name}`);
+}
+
+// ---------- 网络设置：虚拟网段 ----------
+
+let network = null;
+
+function renderNetwork(net) {
+  network = net;
+  $("#net-prefix").textContent = net.prefix;
+  $("#net-default-tag").textContent = net.custom ? `（自定义；默认 ${net.default}）` : "（默认）";
+  $("#net-reset").hidden = !net.custom;
+  $("#net-rules").textContent = `只能使用私网地址（10.x、172.16–31.x、192.168.x、100.64–127.x），掩码 /${net.min_bits} 到 /${net.max_bits}。` +
+    `避开常见的家用网段 192.168.0.x、192.168.1.x。账号下现有 ${net.devices} 台设备。`;
+}
+
+async function changePrefix(prefix) {
+  const target = prefix || network.default;
+  const ok = await ask({
+    title: prefix ? `把虚拟网段换成 ${prefix}？` : `恢复默认网段 ${network.default}？`,
+    text: `账号下的 ${network.devices} 台设备都会换用 ${target} 中的地址。` +
+      "已连接的 0.7.0 及以上版本客户端几秒内自动换用新地址；旧版客户端需要断开后重新连接。" +
+      "其他程序里写死的旧虚拟 IP 需要手动改，用 MagicDNS 域名访问的不受影响。",
+    ok: "更换网段",
+  });
+  if (!ok) return;
+  act(async () => {
+    const net = await api("PUT", "/network", { prefix });
+    renderNetwork(net);
+    $("#net-form").reset();
+    toast(`虚拟网段已换成 ${net.prefix}`);
+  });
+}
+
+$("#net-form").addEventListener("submit", (e) => {
+  e.preventDefault();
+  changePrefix(e.target.prefix.value.trim());
+});
+$("#net-reset").addEventListener("click", () => changePrefix(""));
+
+// ---------- 网络设置：自建中继节点 ----------
+
+function myRelayState(r) {
+  if (!r.joined) return h("span", { class: "state off" }, "等待安装");
+  if (!r.online) return h("span", { class: "state off" }, r.last_seen ? "失去联系" : "离线");
+  if (!r.enabled) return h("span", { class: "state off" }, "已停用");
+  return h("span", { class: "state" }, "在线");
+}
+
+function myRelayPorts(r) {
+  const stun = !r.stun_port ? "无 STUN"
+    : r.stun_error ? h("span", { class: "cell-warn", title: r.stun_error }, `UDP ${r.stun_port} 监听失败`)
+    : r.online && !r.stun_ok ? `UDP ${r.stun_port}（等待生效）`
+    : `UDP ${r.stun_port}`;
+  return h("div", null, r.port ? `TCP ${r.port}` : "—", typeof stun === "string" ? h("span", { class: "cell-sub" }, stun) : stun);
+}
+
+function renderMyRelays(d) {
+  const relays = d.relays || [];
+  const online = relays.filter((r) => r.online && r.enabled).length;
+  $("#my-relay-sub").textContent = relays.length
+    ? (online ? `${online} 个节点在线，本账号设备只使用自己的节点` : "没有在线的节点，本账号设备暂时使用公共节点")
+    : `最多 ${d.max} 个`;
+  $("#toggle-relay").hidden = relays.length >= d.max;
+  $("#relay-intro").hidden = relays.length > 0;
+  $("#my-relays-table").hidden = relays.length === 0;
+  replaceRows($("#my-relay-rows"), relays.map((r) => {
+    const sub = [r.url, [r.version && "v" + r.version, r.addr, r.hostname].filter(Boolean).join("  ·  ")].filter(Boolean);
+    const notes = [];
+    if (r.join_expires) notes.push(h("span", { class: "cell-sub" }, "安装命令 " + fmtTime(r.join_expires) + " 前有效"));
+    if (r.last_seen && !r.online) notes.push(h("span", { class: "cell-sub" }, "最后心跳 " + fmtAgo(r.last_seen)));
+    return h("tr", null,
+      h("td", null, r.name, sub.map((line) => h("span", { class: "cell-sub" }, line))),
+      h("td", null, myRelayState(r), notes),
+      h("td", null, myRelayPorts(r)),
+      h("td", null, r.online ? `${r.clients} 个连接` : "—", h("span", { class: "cell-sub" }, `${r.in_use} 台设备常驻`)),
+      h("td", { class: "actions" },
+        h("button", { class: "btn-text", onclick: () => editMyRelay(r) }, "编辑"),
+        h("button", { class: "btn-text", onclick: () => myRelayJoin(r) }, r.joined ? "重新安装" : "安装命令"),
+        h("button", { class: "btn-text", onclick: () => setMyRelayEnabled(r, !r.enabled) }, r.enabled ? "停用" : "启用"),
+        h("button", { class: "btn-text danger", onclick: () => deleteMyRelay(r) }, "删除")));
+  }));
+}
+
+function showJoin(info, title) {
+  $("#join-title").textContent = title;
+  $("#join-cmd").textContent = info.command;
+  const r = info.relay;
+  $("#join-ports").textContent = (r.port ? `TCP ${r.port}` : "节点地址的 TCP 端口") + (r.stun_port ? ` 和 UDP ${r.stun_port}` : "");
+  $("#join-expires").textContent = `命令只能使用一次，${fmtTime(info.expires)} 前有效。重装节点或换服务器时点“重新安装”生成新命令。`;
+  $("#join-box").hidden = false;
+  $("#join-box").scrollIntoView({ block: "nearest" });
+}
+
+$("#join-copy").addEventListener("click", () => copyValue($("#join-cmd").textContent, "安装命令"));
+
+$("#create-my-relay").addEventListener("submit", (e) => {
+  e.preventDefault();
+  const f = e.target;
+  act(async () => {
+    const info = await api("POST", "/relays", { name: f.name.value, url: f.url.value, stun_port: Number(f.stun_port.value) });
+    f.reset(); // 同时收起表单
+    showJoin(info, `节点 ${info.relay.name} 已添加，在节点服务器上运行安装命令`);
+  });
+});
+
+async function myRelayJoin(r) {
+  if (r.joined) {
+    const ok = await ask({
+      title: `为 ${r.name} 生成新的安装命令？`,
+      text: "用于重装节点或换到另一台服务器。新命令使用后，原来的凭据作废。",
+      ok: "生成命令",
+    });
+    if (!ok) return;
+  }
+  act(async () => {
+    const info = await api("POST", `/relays/${r.id}/join`);
+    showJoin(info, `${r.name} 的安装命令`);
+  });
+}
+
+let editingRelay = null;
+
+function editMyRelay(r) {
+  editingRelay = r;
+  const f = $("#relay-form");
+  $("#relay-dialog-title").textContent = `编辑 ${r.name}`;
+  $("#relay-dialog-error").textContent = "";
+  f.name.value = r.name;
+  f.url.value = r.url;
+  f.stun_port.value = r.stun_port;
+  $("#relay-dialog").showModal();
+  f.name.focus();
+}
+
+$("#relay-cancel").addEventListener("click", () => $("#relay-dialog").close());
+
+$("#relay-form").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const f = e.target;
+  try {
+    await api("PATCH", `/relays/${editingRelay.id}`, { name: f.name.value, url: f.url.value, stun_port: Number(f.stun_port.value) });
+    $("#relay-dialog").close("ok");
+    toast("已保存");
+    refresh();
+  } catch (err) {
+    if (!(err instanceof AuthError)) $("#relay-dialog-error").textContent = err.message;
+  }
+});
+
+async function setMyRelayEnabled(r, enabled) {
+  if (!enabled) {
+    const ok = await ask({
+      title: `停用 ${r.name}？`,
+      text: "停用后本账号的设备不再使用它；没有其他在线节点时改用公共节点。节点程序继续运行，可以随时重新启用。",
+      ok: "停用", danger: true,
+    });
+    if (!ok) return;
+  }
+  act(() => api("PATCH", `/relays/${r.id}`, { enabled }), enabled ? `已启用 ${r.name}` : `已停用 ${r.name}`);
+}
+
+async function deleteMyRelay(r) {
+  const ok = await ask({
+    title: `删除节点 ${r.name}？`,
+    text: "节点凭据立即作废，设备不再使用它。可以在节点服务器上运行 systemctl disable --now meshrelay 停止程序。",
+    ok: "删除节点", danger: true,
+  });
+  if (ok) act(() => api("DELETE", `/relays/${r.id}`), `已删除 ${r.name}`);
 }
 
 // ---------- 账号 ----------

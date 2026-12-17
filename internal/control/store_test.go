@@ -45,10 +45,10 @@ func TestStorePersistence(t *testing.T) {
 	}
 	k1, k2 := newKey(t), newKey(t)
 	srv.mu.Lock()
-	if _, _, msg := srv.loginDeviceLocked("alice", k1, "laptop", "darwin", "测试"); msg != "" {
+	if _, _, msg := srv.loginDeviceLocked("alice", k1, "laptop", "darwin", "测试", ""); msg != "" {
 		t.Fatal(msg)
 	}
-	if _, _, msg := srv.loginDeviceLocked("alice", k2, "nas", "linux", "测试"); msg != "" {
+	if _, _, msg := srv.loginDeviceLocked("alice", k2, "nas", "linux", "测试", ""); msg != "" {
 		t.Fatal(msg)
 	}
 	srv.devices[k2].Routes = []netip.Prefix{netip.MustParsePrefix("192.168.1.0/24")}
@@ -88,7 +88,7 @@ func TestStorePersistence(t *testing.T) {
 
 	// 删除设备后用同一公钥重新登录（新 ID，同一公钥，UNIQUE 约束不能冲突）
 	srv.removeDeviceLocked(srv.devices[k1])
-	if _, _, msg := srv.loginDeviceLocked("alice", k1, "laptop2", "darwin", "测试"); msg != "" {
+	if _, _, msg := srv.loginDeviceLocked("alice", k1, "laptop2", "darwin", "测试", ""); msg != "" {
 		t.Fatal(msg)
 	}
 	newID := srv.devices[k1].ID

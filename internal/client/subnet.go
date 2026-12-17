@@ -50,7 +50,8 @@ type subnetForwarder struct {
 
 	ctx    context.Context
 	cancel context.CancelFunc
-	out    chan []byte // 协议栈或 ping 产生的、要发回给对端的 IP 包
+	out    chan []byte // 协议栈、ping 或延迟检测产生的、要发给对端的 IP 包
+	probe  *prober     // 本机发起的延迟检测
 
 	prefixes atomic.Pointer[[]netip.Prefix]
 	self     atomic.Pointer[netip.Addr]
@@ -66,7 +67,7 @@ func newSubnetForwarder(mtu int, dial func(ctx context.Context, network, addr st
 		dial = d.DialContext
 	}
 	ctx, cancel := context.WithCancel(context.Background())
-	f := &subnetForwarder{mtu: mtu, dial: dial, ping: systemPing, logf: logf, ctx: ctx, cancel: cancel, out: make(chan []byte, 512)}
+	f := &subnetForwarder{mtu: mtu, dial: dial, ping: systemPing, logf: logf, ctx: ctx, cancel: cancel, out: make(chan []byte, 512), probe: newProber()}
 	empty := []netip.Prefix{}
 	f.prefixes.Store(&empty)
 	return f
@@ -92,6 +93,19 @@ func (f *subnetForwarder) setPrefixes(ps []netip.Prefix, self netip.Addr) {
 	} else if len(old) > 0 {
 		f.logf("子网路由：本机停止转发")
 	}
+}
+
+// consume 处理从 WireGuard 收到的包：延迟检测的探测与回应、发往转发网段的包。返回 true 表示已处理，不再交给系统。
+func (f *subnetForwarder) consume(pkt []byte, active bool) bool {
+	if len(pkt) >= 20 && pkt[0]>>4 == 4 && pkt[9] == 1 /* ICMP */ {
+		if f.probe.intercept(pkt) {
+			return true
+		}
+		if self := f.self.Load(); self != nil && answerProbe(pkt, *self, f.out) {
+			return true
+		}
+	}
+	return active && f.handle(pkt)
 }
 
 func (f *subnetForwarder) active() bool { return len(*f.prefixes.Load()) > 0 }
@@ -446,14 +460,21 @@ func (t *subnetTUN) Read(bufs [][]byte, sizes []int, offset int) (int, error) {
 }
 
 func (t *subnetTUN) Write(bufs [][]byte, offset int) (int, error) {
-	if !t.fwd.active() {
-		return t.Device.Write(bufs, offset)
-	}
-	keep := make([][]byte, 0, len(bufs))
-	for _, b := range bufs {
-		if !t.fwd.handle(b[offset:]) {
-			keep = append(keep, b)
+	active := t.fwd.active()
+	var keep [][]byte // 有包被截获时才分配：要交给系统的包
+	for i, b := range bufs {
+		if !t.fwd.consume(b[offset:], active) {
+			if keep != nil {
+				keep = append(keep, b)
+			}
+			continue
 		}
+		if keep == nil {
+			keep = append(make([][]byte, 0, len(bufs)), bufs[:i]...)
+		}
+	}
+	if keep == nil {
+		return t.Device.Write(bufs, offset)
 	}
 	if len(keep) > 0 {
 		if _, err := t.Device.Write(keep, offset); err != nil {

@@ -428,6 +428,7 @@ func (s *Server) adminOverview(w http.ResponseWriter, r *http.Request, admin str
 		"users":        len(s.users),
 		"admins":       admins,
 		"devices":      len(devs),
+		"machines":     s.machinesLocked(),
 		"online":       online,
 		"direct_links": direct,
 		"relay_links":  relayed,
@@ -491,7 +492,7 @@ func (s *Server) adminDeleteDevice(w http.ResponseWriter, r *http.Request, admin
 	s.eventLocked("admin", d.User, fmt.Sprintf("管理员 %s 移除了设备 %s", admin, d.Name))
 	s.saveLocked()
 	s.mu.Unlock()
-	s.kick(d.NodeKey)
+	s.kick(d.NodeKey, d.User)
 	w.WriteHeader(http.StatusNoContent)
 }
 
@@ -650,7 +651,7 @@ func (s *Server) adminUpdateUser(w http.ResponseWriter, r *http.Request, admin s
 	s.saveLocked()
 	s.mu.Unlock()
 	for _, k := range kick {
-		s.kick(k)
+		s.kick(k, name)
 	}
 	w.WriteHeader(http.StatusNoContent)
 }
@@ -676,12 +677,19 @@ func (s *Server) adminDeleteUser(w http.ResponseWriter, r *http.Request, admin s
 	}
 	delete(s.users, name)
 	delete(s.versions, name)
+	for id, n := range s.relayNodes {
+		if n.Owner == name { // 账号自建的中继节点一并删除（节点下次心跳时被拒绝）
+			delete(s.relayNodes, id)
+			delete(s.relayState, id)
+		}
+	}
+	s.checkRelaysLocked()
 	s.endSessionsLocked(name) // 同名账号以后重新注册，旧 Cookie 也不能登录
 	s.eventLocked("admin", name, fmt.Sprintf("管理员 %s 删除了账号 %s 及其 %d 台设备", admin, name, len(kick)))
 	s.saveLocked()
 	s.mu.Unlock()
 	for _, k := range kick {
-		s.kick(k)
+		s.kick(k, name)
 	}
 	w.WriteHeader(http.StatusNoContent)
 }

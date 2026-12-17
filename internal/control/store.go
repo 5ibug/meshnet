@@ -31,7 +31,7 @@ type store struct {
 	relays   map[string]string
 }
 
-const schemaVersion = 5
+const schemaVersion = 6
 
 var migrations = []string{
 	// 1：初始结构
@@ -96,6 +96,26 @@ var migrations = []string{
 	`ALTER TABLE relay_nodes ADD COLUMN stun_port INTEGER NOT NULL DEFAULT 3478;`,
 	// 5：设备最近一次上报的客户端版本
 	`ALTER TABLE devices ADD COLUMN version TEXT NOT NULL DEFAULT '';`,
+	// 6：账号自定义网段、用户自建中继节点、设备的机器标识、公告与已读记录
+	`ALTER TABLE users ADD COLUMN prefix TEXT NOT NULL DEFAULT '';
+	ALTER TABLE relay_nodes ADD COLUMN owner TEXT NOT NULL DEFAULT '';
+	ALTER TABLE devices ADD COLUMN machine_id TEXT NOT NULL DEFAULT '';
+	CREATE TABLE messages (
+		id      INTEGER PRIMARY KEY,
+		kind    TEXT NOT NULL,
+		title   TEXT NOT NULL,
+		body    TEXT NOT NULL DEFAULT '',
+		author  TEXT NOT NULL DEFAULT '',
+		created TEXT NOT NULL DEFAULT ''
+	);
+	CREATE TABLE message_reads (
+		message_id INTEGER NOT NULL REFERENCES messages(id) ON DELETE CASCADE,
+		reader     TEXT NOT NULL,
+		user       TEXT NOT NULL DEFAULT '',
+		device     TEXT NOT NULL DEFAULT '',
+		time       TEXT NOT NULL DEFAULT '',
+		PRIMARY KEY (message_id, reader)
+	);`,
 }
 
 // dbPath 返回数据库文件路径。兼容旧参数：-data xxx.json 时使用同目录下的 xxx.db。
@@ -178,18 +198,21 @@ func (st *store) isEmpty() (bool, error) {
 
 func (st *store) load() (*persisted, error) {
 	p := &persisted{}
-	rows, err := st.db.Query(`SELECT name, password_hash, admin, disabled, created FROM users`)
+	rows, err := st.db.Query(`SELECT name, password_hash, admin, disabled, created, prefix FROM users`)
 	if err != nil {
 		return nil, err
 	}
 	for rows.Next() {
 		u := &userRec{}
-		var created string
-		if err := rows.Scan(&u.Name, &u.PasswordHash, &u.Admin, &u.Disabled, &created); err != nil {
+		var created, prefix string
+		if err := rows.Scan(&u.Name, &u.PasswordHash, &u.Admin, &u.Disabled, &created, &prefix); err != nil {
 			rows.Close()
 			return nil, err
 		}
 		u.Created = parseTime(created)
+		if prefix != "" {
+			u.Prefix, _ = netip.ParsePrefix(prefix)
+		}
 		p.Users = append(p.Users, u)
 	}
 	rows.Close()
@@ -197,14 +220,14 @@ func (st *store) load() (*persisted, error) {
 		return nil, err
 	}
 
-	rows, err = st.db.Query(`SELECT id, user, name, os, node_key, ip, token_hash, created, last_seen, routes, approved_routes, version FROM devices`)
+	rows, err = st.db.Query(`SELECT id, user, name, os, node_key, ip, token_hash, created, last_seen, routes, approved_routes, version, machine_id FROM devices`)
 	if err != nil {
 		return nil, err
 	}
 	for rows.Next() {
 		d := &deviceRec{}
 		var nk, ip, created, seen, routes, approved string
-		if err := rows.Scan(&d.ID, &d.User, &d.Name, &d.OS, &nk, &ip, &d.TokenHash, &created, &seen, &routes, &approved, &d.Version); err != nil {
+		if err := rows.Scan(&d.ID, &d.User, &d.Name, &d.OS, &nk, &ip, &d.TokenHash, &created, &seen, &routes, &approved, &d.Version, &d.MachineID); err != nil {
 			rows.Close()
 			return nil, err
 		}
@@ -266,14 +289,14 @@ func (st *store) load() (*persisted, error) {
 		return nil, err
 	}
 
-	rows, err = st.db.Query(`SELECT id, code, name, url, enabled, secret_hash, join_hash, join_expires, hostname, created, stun_port FROM relay_nodes`)
+	rows, err = st.db.Query(`SELECT id, code, name, url, enabled, secret_hash, join_hash, join_expires, hostname, created, stun_port, owner FROM relay_nodes`)
 	if err != nil {
 		return nil, err
 	}
 	for rows.Next() {
 		n := &relayNodeRec{}
 		var exp, created string
-		if err := rows.Scan(&n.ID, &n.Code, &n.Name, &n.URL, &n.Enabled, &n.SecretHash, &n.JoinHash, &exp, &n.Hostname, &created, &n.STUNPort); err != nil {
+		if err := rows.Scan(&n.ID, &n.Code, &n.Name, &n.URL, &n.Enabled, &n.SecretHash, &n.JoinHash, &exp, &n.Hostname, &created, &n.STUNPort, &n.Owner); err != nil {
 			rows.Close()
 			return nil, err
 		}
@@ -357,8 +380,8 @@ func (st *store) save(p *persisted) error {
 		if st.users[u.Name] == sig {
 			continue
 		}
-		if _, err := tx.Exec(`INSERT OR REPLACE INTO users (name, password_hash, admin, disabled, created) VALUES (?, ?, ?, ?, ?)`,
-			u.Name, u.PasswordHash, u.Admin, u.Disabled, fmtTime(u.Created)); err != nil {
+		if _, err := tx.Exec(`INSERT OR REPLACE INTO users (name, password_hash, admin, disabled, created, prefix) VALUES (?, ?, ?, ?, ?, ?)`,
+			u.Name, u.PasswordHash, u.Admin, u.Disabled, fmtTime(u.Created), fmtPrefix(u.Prefix)); err != nil {
 			return fmt.Errorf("保存账号 %s: %w", u.Name, err)
 		}
 	}
@@ -388,10 +411,10 @@ func (st *store) save(p *persisted) error {
 		if st.devices[d.ID] == sig {
 			continue
 		}
-		if _, err := tx.Exec(`INSERT OR REPLACE INTO devices (id, user, name, os, node_key, ip, token_hash, created, last_seen, routes, approved_routes, version)
-			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		if _, err := tx.Exec(`INSERT OR REPLACE INTO devices (id, user, name, os, node_key, ip, token_hash, created, last_seen, routes, approved_routes, version, machine_id)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 			d.ID, d.User, d.Name, d.OS, d.NodeKey.String(), d.IP.String(), d.TokenHash, fmtTime(d.Created), fmtTime(d.LastSeen),
-			fmtPrefixes(d.Routes), fmtPrefixes(d.ApprovedRoutes), d.Version); err != nil {
+			fmtPrefixes(d.Routes), fmtPrefixes(d.ApprovedRoutes), d.Version, d.MachineID); err != nil {
 			return fmt.Errorf("保存设备 %s: %w", d.Name, err)
 		}
 	}
@@ -453,9 +476,9 @@ func (st *store) save(p *persisted) error {
 		if st.relays[id] == sg {
 			continue
 		}
-		if _, err := tx.Exec(`INSERT OR REPLACE INTO relay_nodes (id, code, name, url, enabled, secret_hash, join_hash, join_expires, hostname, created, stun_port)
-			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-			n.ID, n.Code, n.Name, n.URL, n.Enabled, n.SecretHash, n.JoinHash, fmtTime(n.JoinExpires), n.Hostname, fmtTime(n.Created), n.STUNPort); err != nil {
+		if _, err := tx.Exec(`INSERT OR REPLACE INTO relay_nodes (id, code, name, url, enabled, secret_hash, join_hash, join_expires, hostname, created, stun_port, owner)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+			n.ID, n.Code, n.Name, n.URL, n.Enabled, n.SecretHash, n.JoinHash, fmtTime(n.JoinExpires), n.Hostname, fmtTime(n.Created), n.STUNPort, n.Owner); err != nil {
 			return fmt.Errorf("保存中继节点 %s: %w", n.Name, err)
 		}
 	}
@@ -530,6 +553,13 @@ func parseTime(s string) time.Time {
 	return t.Local()
 }
 
+func fmtPrefix(p netip.Prefix) string {
+	if !p.IsValid() {
+		return ""
+	}
+	return p.String()
+}
+
 func fmtPrefixes(ps []netip.Prefix) string {
 	parts := make([]string, len(ps))
 	for i, p := range ps {
@@ -546,4 +576,75 @@ func parsePrefixes(s string) []netip.Prefix {
 		}
 	}
 	return out
+}
+
+// ---------- 公告 ----------
+// 公告和已读记录不走整表比对的 save：已读记录随设备数增长，每次读写都直接落库。
+
+func (st *store) loadMessages() ([]*messageRec, error) {
+	rows, err := st.db.Query(`SELECT id, kind, title, body, author, created FROM messages ORDER BY id`)
+	if err != nil {
+		return nil, err
+	}
+	var out []*messageRec
+	byID := map[int64]*messageRec{}
+	for rows.Next() {
+		m := &messageRec{reads: map[string]readRec{}}
+		var created string
+		if err := rows.Scan(&m.ID, &m.Kind, &m.Title, &m.Body, &m.Author, &created); err != nil {
+			rows.Close()
+			return nil, err
+		}
+		m.Created = parseTime(created)
+		out = append(out, m)
+		byID[m.ID] = m
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	rows, err = st.db.Query(`SELECT message_id, reader, user, device, time FROM message_reads`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var id int64
+		var reader, t string
+		var r readRec
+		if err := rows.Scan(&id, &reader, &r.User, &r.Device, &t); err != nil {
+			return nil, err
+		}
+		r.Time = parseTime(t)
+		if m := byID[id]; m != nil {
+			m.reads[reader] = r
+		}
+	}
+	return out, rows.Err()
+}
+
+func (st *store) saveMessage(m *messageRec) error {
+	_, err := st.db.Exec(`INSERT OR REPLACE INTO messages (id, kind, title, body, author, created) VALUES (?, ?, ?, ?, ?, ?)`,
+		m.ID, m.Kind, m.Title, m.Body, m.Author, fmtTime(m.Created))
+	return err
+}
+
+func (st *store) deleteMessage(id int64) error {
+	_, err := st.db.Exec(`DELETE FROM messages WHERE id = ?`, id)
+	return err
+}
+
+func (st *store) saveReads(reader string, r readRec, ids []int64) error {
+	tx, err := st.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	for _, id := range ids {
+		if _, err := tx.Exec(`INSERT OR IGNORE INTO message_reads (message_id, reader, user, device, time) VALUES (?, ?, ?, ?, ?)`,
+			id, reader, r.User, r.Device, fmtTime(r.Time)); err != nil {
+			return err
+		}
+	}
+	return tx.Commit()
 }

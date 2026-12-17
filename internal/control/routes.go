@@ -30,7 +30,7 @@ func (s *Server) setAdvertisedLocked(d *deviceRec, routes []netip.Prefix) bool {
 	// 无效的网段直接忽略（客户端已经检查过，这里防御旧客户端或伪造请求）
 	var valid, public []netip.Prefix
 	for _, p := range routes {
-		if protocol.CheckRoute(p, s.opts.Prefix) != nil || slices.Contains(valid, p) || len(valid) >= protocol.MaxRoutes {
+		if protocol.CheckRoute(p, s.prefixLocked(d.User)) != nil || slices.Contains(valid, p) || len(valid) >= protocol.MaxRoutes {
 			continue
 		}
 		if !s.routeAllowed(p) {

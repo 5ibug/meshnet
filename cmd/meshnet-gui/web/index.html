@@ -14,6 +14,8 @@
   <span class="pill" id="pill" role="status">正在读取状态</span>
   <span class="account" id="account"></span>
   <button class="tool" id="panel" title="打开网页控制台" aria-label="打开网页控制台"><svg class="icon" aria-hidden="true"><use href="/assets/icons.svg#external"/></svg><span>网页控制台</span></button>
+  <button class="tool" id="latency-btn" title="延迟检测" aria-label="延迟检测" aria-haspopup="dialog" hidden><svg class="icon" aria-hidden="true"><use href="/assets/icons.svg#pulse"/></svg></button>
+  <button class="tool msg-tool" id="msg-btn" title="消息中心" aria-label="消息中心" aria-haspopup="dialog" hidden><svg class="icon" aria-hidden="true"><use href="/assets/icons.svg#bell"/></svg><span class="badge" id="msg-badge" hidden></span></button>
   <button class="tool" id="doctor-btn" title="网络诊断" aria-label="网络诊断" aria-haspopup="dialog"><svg class="icon" aria-hidden="true"><use href="/assets/icons.svg#shield"/></svg></button>
   <button class="tool" id="preferences" title="设置" aria-label="设置" aria-haspopup="dialog"><svg class="icon" aria-hidden="true"><use href="/assets/icons.svg#settings"/></svg></button>
 </header>
@@ -97,6 +99,10 @@
     <label class="setting-row">登录系统时启动<input type="checkbox" role="switch" id="autostart" disabled></label>
     <label class="setting-row" id="autoupdate-wrap" hidden>自动安装更新<input type="checkbox" role="switch" id="autoupdate"></label>
     <div class="setting-row">
+      <div><strong>问题反馈</strong><p class="muted">遇到问题或有建议，请在 GitHub 上告诉我们</p></div>
+      <button class="link" id="feedback">提交反馈</button>
+    </div>
+    <div class="setting-row">
       <span id="ver"></span>
       <button class="link" id="check-update">检查更新</button>
     </div>
@@ -168,6 +174,52 @@
     <button class="btn" id="doctor-rerun" disabled><svg class="icon" aria-hidden="true"><use href="/assets/icons.svg#refresh"/></svg>重新检查</button>
     <button class="btn primary" id="doctor-close" autofocus>关闭</button>
   </div>
+</dialog>
+
+<dialog class="upd msgs-dlg" id="msgs" aria-labelledby="msgs-title">
+  <div class="dialog-head">
+    <h2 id="msgs-title">消息中心</h2>
+    <button class="tool" id="close-msgs" aria-label="关闭消息中心"><svg class="icon" aria-hidden="true"><use href="/assets/icons.svg#close"/></svg></button>
+  </div>
+  <p class="dlg-hint" id="msgs-status" role="status"></p>
+  <ul class="msg-list" id="msg-list" tabindex="0" aria-label="消息"></ul>
+</dialog>
+
+<dialog class="upd popup-dlg" id="popup" aria-labelledby="popup-title">
+  <div class="upd-head">
+    <span class="device-icon"><svg class="icon" aria-hidden="true"><use href="/assets/icons.svg#bell"/></svg></span>
+    <div>
+      <h2 id="popup-title"></h2>
+      <p class="upd-sub" id="popup-time"></p>
+    </div>
+  </div>
+  <p class="popup-body" id="popup-body"></p>
+  <p class="dlg-error" id="popup-error" role="alert"></p>
+  <div class="upd-actions">
+    <button class="btn primary" id="popup-ok" autofocus>知道了</button>
+  </div>
+</dialog>
+
+<dialog class="upd latency-dlg" id="latency" aria-labelledby="latency-title">
+  <div class="dialog-head">
+    <h2 id="latency-title">延迟检测</h2>
+    <button class="tool" id="close-latency" aria-label="关闭延迟检测"><svg class="icon" aria-hidden="true"><use href="/assets/icons.svg#close"/></svg></button>
+  </div>
+  <section class="lat-section">
+    <div class="lat-head">
+      <h3>本机到其他设备</h3>
+      <span class="muted">实时测量，每台设备发 5 个探测包</span>
+      <button class="btn" id="ping-all"><svg class="icon" aria-hidden="true"><use href="/assets/icons.svg#pulse"/></svg>全部检测</button>
+    </div>
+    <ul class="lat-list" id="lat-mine"></ul>
+  </section>
+  <section class="lat-section">
+    <div class="lat-head">
+      <h3>其他设备之间</h3>
+      <span class="muted" id="lat-others-sub">来自各设备最近一次上报</span>
+    </div>
+    <ul class="lat-list" id="lat-others"></ul>
+  </section>
 </dialog>
 
 <div class="toast" id="toast" role="status" aria-live="polite"></div>

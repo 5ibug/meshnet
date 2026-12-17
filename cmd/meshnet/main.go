@@ -61,6 +61,13 @@ func usage() {
   meshnet doctor [--json]
         网络诊断：逐项检查后台服务、登录、服务器、中继、MagicDNS、直连条件，给出处理建议。
         输出不含令牌、密钥和公网 IP，可以直接发给管理员
+  meshnet ping [设备] [-c 次数]
+        延迟检测：实时测量本机到某台设备的延迟与连接方式；不指定设备时检测所有在线设备，
+        并列出其他设备之间的连接情况
+  meshnet messages [--read]
+        消息中心：查看服务器发布的公告，--read 标记全部已读
+  meshnet feedback
+        问题反馈：打开 `+protocol.FeedbackURL+`
   meshnet set [--advertise-routes 网段,...] [--accept-routes=true|false]
         子网路由：让本机为其他设备转发所在局域网（如 192.168.1.0/24），
         申请后需要在 <服务器地址>/user/ 批准；--advertise-routes= 留空表示不再转发。
@@ -108,6 +115,12 @@ func main() {
 		err = cmdDoctor(ctx, os.Args[2:])
 	case "tui":
 		err = tui.Run(tui.Options{Local: &client.LocalClient{}, OpenBrowser: openBrowser, Version: version})
+	case "ping":
+		err = cmdPing(ctx, os.Args[2:])
+	case "messages":
+		err = cmdMessages(ctx, os.Args[2:])
+	case "feedback":
+		err = cmdFeedback()
 	case "down":
 		err = cmdDown(ctx, os.Args[2:])
 	case "set":
@@ -578,6 +591,9 @@ func cmdStatus(ctx context.Context, args []string) error {
 			return enc.Encode(stat)
 		}
 		printStatus(stat)
+		if stat.Unread > 0 {
+			fmt.Printf("\n消息中心：%d 条未读（meshnet messages 查看）\n", stat.Unread)
+		}
 		return nil
 	}
 	if !errors.Is(err, client.ErrNotRunning) {

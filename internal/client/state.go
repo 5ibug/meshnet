@@ -26,6 +26,8 @@ type State struct {
 	NoAcceptRoutes bool `json:"no_accept_routes,omitempty"`
 	// AutoUpdate 为 true 时后台服务发现新版本后自动安装。
 	AutoUpdate bool `json:"auto_update,omitempty"`
+	// MachineID 是系统没有机器 ID 时生成的随机设备标识（见 machineid.go）。
+	MachineID string `json:"machine_id,omitempty"`
 }
 
 // DefaultStatePath 返回默认状态文件路径。

@@ -304,3 +304,65 @@ dialog h2 { font-size: 18px; }
   .doctor-dlg .upd-head, .doctor-dlg .upd-actions { padding-block: 12px; gap: 10px; }
   .doctor-list > .check { padding-block: 8px; gap: 10px; }
 }
+
+/* 消息中心 */
+.msg-tool { position: relative; }
+.badge {
+  position: absolute; top: 2px; right: 1px; min-width: 16px; height: 16px; padding: 0 4px;
+  border-radius: 8px; background: var(--danger); color: #fff; font: 650 10.5px/16px var(--font); text-align: center;
+}
+.msgs-dlg, .latency-dlg { width: min(520px, calc(100vw - 32px)); }
+.msgs-dlg[open], .latency-dlg[open] { display: flex; flex-direction: column; }
+.msgs-dlg .dialog-head, .latency-dlg .dialog-head { padding: 18px 22px 8px; flex: none; }
+.msgs-dlg .dlg-hint { margin: 0 22px 8px; }
+.msgs-dlg .dlg-hint:empty { display: none; }
+.msg-list { list-style: none; margin: 0; padding: 0 22px 18px; overflow-y: auto; min-height: 0; -webkit-user-select: text; user-select: text; }
+.msg-list:empty { display: none; }
+.msg { padding: 12px 0; border-top: 1px solid var(--line-soft); }
+.msg-head { display: flex; align-items: baseline; gap: 8px; }
+.msg-head strong { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.msg-head time { flex: none; color: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums; }
+.msg.unread .msg-head strong::before {
+  content: ""; display: inline-block; width: 7px; height: 7px; margin-right: 7px; vertical-align: 2px;
+  border-radius: 50%; background: var(--danger);
+}
+.msg-kind { flex: none; font-size: 11px; color: var(--relay); background: var(--amber-bg); padding: 0 6px; border-radius: 5px; }
+.msg p { margin-top: 5px; color: var(--ink-2); font-size: 13px; white-space: pre-wrap; overflow-wrap: anywhere; }
+.msg-empty { text-align: center; color: var(--muted); padding: 26px 0 30px; }
+
+/* 强制公告 */
+.popup-body {
+  margin: 0 22px; padding: 14px 0; border-block: 1px solid var(--line-soft); max-height: 50vh; overflow-y: auto;
+  color: var(--ink-2); white-space: pre-wrap; overflow-wrap: anywhere; -webkit-user-select: text; user-select: text;
+}
+.popup-body:empty { display: none; }
+#popup .dlg-error { margin: 8px 22px 0; }
+#popup .dlg-error:empty { display: none; }
+
+/* 延迟检测 */
+.ping-btn {
+  display: inline-flex; align-items: center; gap: 4px; margin-top: 4px; padding: 1px 0;
+  border: 0; background: none; color: var(--accent); font-size: 12px; cursor: pointer;
+}
+.ping-btn .icon { width: 13px; height: 13px; }
+.ping-btn:hover { text-decoration: underline; }
+.ping-btn:disabled { color: var(--muted); cursor: default; text-decoration: none; }
+.via-cell .ping-res { color: var(--ink-2); }
+.via-cell .ping-res.bad { color: var(--danger); }
+.lat-section { padding: 4px 22px 16px; min-height: 0; display: flex; flex-direction: column; }
+.lat-section + .lat-section { border-top: 1px solid var(--line-soft); padding-top: 14px; }
+.lat-head { display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap; margin-bottom: 6px; }
+.lat-head h3 { font-size: 14px; }
+.lat-head .btn { margin-left: auto; align-self: center; }
+.lat-list { list-style: none; margin: 0; padding: 0; overflow-y: auto; max-height: 34vh; }
+.lat-row {
+  display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 2px 12px; align-items: baseline;
+  padding: 8px 0; border-top: 1px solid var(--line-soft);
+}
+.lat-row:first-child { border-top: 0; }
+.lat-name { overflow-wrap: anywhere; }
+.lat-name .arrow { color: var(--muted); margin: 0 6px; }
+.lat-val { text-align: right; font-variant-numeric: tabular-nums; }
+.lat-val.direct, .lat-val.relay { background: none; }
+.lat-sub { grid-column: 1 / -1; color: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums; }
+.lat-empty { color: var(--muted); padding: 8px 0 4px; font-size: 13px; }

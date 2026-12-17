@@ -66,6 +66,8 @@ type userRec struct {
 	Admin        bool      `json:"admin,omitempty"`
 	Disabled     bool      `json:"disabled,omitempty"`
 	Created      time.Time `json:"created,omitempty"`
+	// Prefix 是账号自定义的虚拟网段；零值表示使用服务器默认网段（Options.Prefix）。
+	Prefix netip.Prefix `json:"prefix,omitzero"`
 }
 
 type deviceRec struct {
@@ -83,6 +85,8 @@ type deviceRec struct {
 	ApprovedRoutes []netip.Prefix `json:"approved_routes,omitempty"`
 	// Version 是设备最近一次上报的客户端版本号。
 	Version string `json:"version,omitempty"`
+	// MachineID 是客户端上报的机器标识（系统机器 ID 的哈希，重装客户端也不变），用于公告已读和设备统计。
+	MachineID string `json:"machine_id,omitempty"`
 }
 
 type persisted struct {
@@ -134,17 +138,19 @@ type Server struct {
 	user           userState
 	reports        map[key.Public]*deviceReport // 客户端上报的连接状态
 	releases       map[string]*releaseRec       // 版本号 -> 发布记录
+	messages       []*messageRec                // 公告，按 ID 升序
 
 	// 多中继（见 relaynodes.go）
-	relayNodes map[int]*relayNodeRec
-	relayState map[int]*relayNodeState
-	relaySig   string // 当前下发的中继列表摘要，变化时通知所有设备
-	ticketKey  ed25519.PrivateKey
-	revoked    map[key.Public]time.Time
-	binMu      sync.Mutex
-	binCache   map[string]*relayBin
-	stop       chan struct{}
-	stopOnce   sync.Once
+	relayNodes  map[int]*relayNodeRec
+	relayState  map[int]*relayNodeState
+	relaySig    string // 当前下发的中继列表摘要，变化时通知所有设备
+	ticketKey   ed25519.PrivateKey
+	revoked     map[key.Public]time.Time
+	revokedUser map[key.Public]string // 被吊销设备所属的账号（只把本账号的吊销记录发给用户自建节点）
+	binMu       sync.Mutex
+	binCache    map[string]*relayBin
+	stop        chan struct{}
+	stopOnce    sync.Once
 }
 
 func New(opts Options) (*Server, error) {
@@ -186,6 +192,9 @@ func New(opts Options) (*Server, error) {
 	if err := s.load(); err != nil {
 		return nil, err
 	}
+	if err := s.loadMessages(); err != nil {
+		return nil, err
+	}
 	s.mu.Lock()
 	s.initTicketKeyLocked()
 	s.mu.Unlock()
@@ -209,6 +218,8 @@ func New(opts Options) (*Server, error) {
 	s.registerReleases()
 	s.registerHome()
 	s.registerRelayNodes()
+	s.registerMessages()
+	s.registerUserNetwork()
 	s.mux.Handle("GET /relay", s.relay)
 	go s.relayWatch()
 	return s, nil
@@ -243,7 +254,7 @@ func (s *Server) handleRegister(w http.ResponseWriter, r *http.Request) {
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	resp, code, msg := s.loginDeviceLocked(u.Name, req.NodeKey, req.Hostname, req.OS, "密码")
+	resp, code, msg := s.loginDeviceLocked(u.Name, req.NodeKey, req.Hostname, req.OS, "密码", req.MachineID)
 	if resp == nil {
 		writeErr(w, code, msg)
 		return
@@ -401,7 +412,7 @@ func (s *Server) bootstrapAdminNameLocked(name string) bool {
 
 // loginDeviceLocked 让设备以某个账号登录（首次登录时分配虚拟 IP），返回新的设备令牌。
 // 同一设备密钥重新登录时保留原虚拟 IP，旧令牌作废。via 用于记录登录方式。
-func (s *Server) loginDeviceLocked(user string, nodeKey key.Public, hostname, osName, via string) (*protocol.RegisterResponse, int, string) {
+func (s *Server) loginDeviceLocked(user string, nodeKey key.Public, hostname, osName, via, machineID string) (*protocol.RegisterResponse, int, string) {
 	d := s.devices[nodeKey]
 	if d != nil && d.User != user {
 		return nil, http.StatusForbidden, "该设备密钥已属于其他账号"
@@ -425,6 +436,9 @@ func (s *Server) loginDeviceLocked(user string, nodeKey key.Public, hostname, os
 	token := randHex(32)
 	d.Name = s.uniqueNameLocked(user, sanitizeName(hostname), d)
 	d.OS = osName
+	if validMachineID(machineID) {
+		d.MachineID = machineID
+	}
 	d.LastSeen = time.Now()
 	d.TokenHash = hashToken(token)
 	s.byToken[d.TokenHash] = d
@@ -506,9 +520,9 @@ func (s *Server) handleNetMap(w http.ResponseWriter, r *http.Request) {
 func (s *Server) netMapLocked(self *deviceRec) *protocol.NetMap {
 	nm := &protocol.NetMap{
 		Version: s.versionLocked(self.User),
-		Prefix:  s.opts.Prefix,
+		Prefix:  s.prefixLocked(self.User),
 		Self:    s.nodeLocked(self),
-		Relays:  s.relayRegionsLocked(),
+		Relays:  s.relayRegionsLocked(self.User),
 	}
 	for _, d := range s.devices {
 		if d.User == self.User && d != self {
@@ -556,7 +570,7 @@ func (s *Server) handleDeleteDevice(w http.ResponseWriter, r *http.Request) {
 	s.eventLocked("device", d.User, fmt.Sprintf("设备 %s 退出登录", d.Name))
 	s.saveLocked()
 	s.mu.Unlock()
-	s.kick(d.NodeKey)
+	s.kick(d.NodeKey, d.User)
 	w.WriteHeader(http.StatusNoContent)
 }
 
@@ -674,6 +688,14 @@ func (s *Server) bumpLocked(user string) {
 	}
 }
 
+// prefixLocked 返回账号的虚拟网段：自定义过的用自定义网段，否则用服务器默认网段。
+func (s *Server) prefixLocked(user string) netip.Prefix {
+	if u := s.users[user]; u != nil && u.Prefix.IsValid() {
+		return u.Prefix
+	}
+	return s.opts.Prefix
+}
+
 func (s *Server) allocIPLocked(user string) (netip.Addr, bool) {
 	used := map[netip.Addr]bool{}
 	for _, d := range s.devices {
@@ -681,7 +703,7 @@ func (s *Server) allocIPLocked(user string) (netip.Addr, bool) {
 			used[d.IP] = true
 		}
 	}
-	p := s.opts.Prefix
+	p := s.prefixLocked(user)
 	dns := protocol.MagicDNSIP(p)
 	for ip := p.Addr().Next(); p.Contains(ip); ip = ip.Next() {
 		if !p.Contains(ip.Next()) { // 跳过广播地址
@@ -937,6 +959,10 @@ func (s *Server) handleReport(w http.ResponseWriter, r *http.Request) {
 		s.saveLocked()
 	}
 	s.setAdvertisedLocked(d, req.Routes)
+	if req.MachineID != d.MachineID && validMachineID(req.MachineID) {
+		d.MachineID = req.MachineID
+		s.saveLocked()
+	}
 	if req.OS != "" && req.OS != d.OS && protocol.ValidOS(req.OS) {
 		// 系统标识变了（如飞牛 fnOS 应用开始报 "fnos"）：更新并通知其他设备，图标随之改变
 		d.OS = req.OS

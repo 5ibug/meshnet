@@ -44,6 +44,7 @@
       <a href="#devices" data-tab="devices"><svg class="icon" aria-hidden="true"><use href="/assets/icons.svg#devices"/></svg>设备管理</a>
       <a href="#users" data-tab="users"><svg class="icon" aria-hidden="true"><use href="/assets/icons.svg#users"/></svg>账号管理</a>
       <a href="#relays" data-tab="relays"><svg class="icon" aria-hidden="true"><use href="/assets/icons.svg#relays"/></svg>中继节点</a>
+      <a href="#messages" data-tab="messages"><svg class="icon" aria-hidden="true"><use href="/assets/icons.svg#bell"/></svg>公告</a>
       <a href="#releases" data-tab="releases"><svg class="icon" aria-hidden="true"><use href="/assets/icons.svg#releases"/></svg>版本发布</a>
       <a href="#settings" data-tab="settings"><svg class="icon" aria-hidden="true"><use href="/assets/icons.svg#settings"/></svg>系统设置</a>
     </nav>
@@ -191,6 +192,30 @@
     </div>
   </section>
 
+  <!-- 公告 -->
+  <section class="page" id="page-messages" hidden>
+    <div class="toolbar">
+      <h2>公告</h2>
+      <span class="toolbar-sub" id="message-sub"></span>
+      <button class="btn btn-primary" aria-controls="create-message" aria-expanded="false"><svg class="icon" aria-hidden="true"><use href="/assets/icons.svg#plus"/></svg>发布公告</button>
+    </div>
+    <form class="panel message-form" id="create-message" hidden>
+      <fieldset class="kind-pick">
+        <legend>类型</legend>
+        <label class="kind-option"><input type="radio" name="kind" value="notice" checked><span><b>普通消息</b>显示在客户端的消息中心，带未读标记，不打扰用户。</span></label>
+        <label class="kind-option"><input type="radio" name="kind" value="popup"><span><b>强制公告</b>每台设备第一次收到时弹窗显示，用户确认后不再弹出。</span></label>
+      </fieldset>
+      <label>标题<input name="title" required maxlength="60" autocomplete="off" placeholder="今晚 23:00 服务器维护"></label>
+      <label>内容<textarea name="body" rows="5" maxlength="2000" placeholder="纯文本，可以换行。"></textarea></label>
+      <div class="message-form-foot">
+        <button class="btn btn-primary" type="submit">发布</button>
+        <p class="cell-sub">发布后客户端在下次刷新时收到（打开消息中心立即刷新，后台每 15 分钟一次）。已读按机器统计：同一台电脑重装客户端、重新登录也不会再次弹出。</p>
+      </div>
+    </form>
+    <div id="message-list"></div>
+    <p class="panel empty" id="messages-empty" hidden>还没有公告。</p>
+  </section>
+
   <!-- 版本发布 -->
   <section class="page" id="page-releases" hidden>
     <div class="toolbar">
@@ -248,6 +273,22 @@
     <p class="form-error" id="relay-dialog-error" role="alert"></p>
     <div class="dialog-actions">
       <button class="btn" type="button" id="relay-cancel">取消</button>
+      <button class="btn btn-primary" value="ok">保存</button>
+    </div>
+  </form>
+</dialog>
+
+<!-- 编辑公告 -->
+<dialog id="message-dialog">
+  <form method="dialog" id="message-edit-form">
+    <h3>编辑公告</h3>
+    <label>类型<select name="kind"><option value="notice">普通消息</option><option value="popup">强制公告</option></select></label>
+    <label>标题<input name="title" required maxlength="60" autocomplete="off"></label>
+    <label>内容<textarea name="body" rows="6" maxlength="2000"></textarea></label>
+    <p class="cell-sub">修改不会重置已读状态：已经看过的设备不会再次弹出。要让所有设备重新看到，请删除后重新发布。</p>
+    <p class="form-error" id="message-dialog-error" role="alert"></p>
+    <div class="dialog-actions">
+      <button class="btn" type="button" id="message-cancel">取消</button>
       <button class="btn btn-primary" value="ok">保存</button>
     </div>
   </form>

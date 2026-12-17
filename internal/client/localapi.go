@@ -84,6 +84,11 @@ type Status struct {
 	// LastSync：最近一次与服务器同步成功的时间；SyncError：之后同步失败的原因（客户端会自动重试）
 	LastSync  time.Time `json:"last_sync,omitempty"`
 	SyncError string    `json:"sync_error,omitempty"`
+	// 消息中心：未读公告数、还没有弹出过的强制公告（界面弹出后调用 MarkRead）
+	Unread int                `json:"unread,omitempty"`
+	Popups []protocol.Message `json:"popups,omitempty"`
+	// FeedbackURL 是问题反馈地址
+	FeedbackURL string `json:"feedback_url"`
 }
 
 // RouteInfo 是对端转发的一个网段，以及本机是否在使用它。
@@ -179,6 +184,7 @@ func (e *engine) Status() *Status {
 		out.Endpoints = append(out.Endpoints, ep.String())
 	}
 	out.Peers = []PeerInfo{}
+	e.fillMessages(out)
 	if nm == nil {
 		return out
 	}
@@ -376,6 +382,42 @@ func (c *LocalClient) Login(ctx context.Context, server string) (*AuthPrompt, er
 		return nil, err
 	}
 	return &ap, nil
+}
+
+// Messages 获取消息中心的公告列表。
+func (c *LocalClient) Messages(ctx context.Context) (*protocol.MessagesResponse, error) {
+	var r protocol.MessagesResponse
+	if err := c.do(ctx, "GET", "/messages", nil, &r); err != nil {
+		return nil, err
+	}
+	return &r, nil
+}
+
+// MarkRead 把公告标记为已读（ids 为空表示全部），返回最新的公告列表。
+func (c *LocalClient) MarkRead(ctx context.Context, ids []int64) (*protocol.MessagesResponse, error) {
+	var r protocol.MessagesResponse
+	if err := c.do(ctx, "POST", "/messages/read", protocol.MessagesReadRequest{IDs: ids}, &r); err != nil {
+		return nil, err
+	}
+	return &r, nil
+}
+
+// Links 获取同账号设备之间的连接情况。
+func (c *LocalClient) Links(ctx context.Context) (*protocol.LinksResponse, error) {
+	var r protocol.LinksResponse
+	if err := c.do(ctx, "GET", "/links", nil, &r); err != nil {
+		return nil, err
+	}
+	return &r, nil
+}
+
+// Ping 检测本机到对端（设备名、域名或虚拟 IP）的延迟，count 为 0 时发 5 个探测包。
+func (c *LocalClient) Ping(ctx context.Context, peer string, count int) (*PingResult, error) {
+	var r PingResult
+	if err := c.do(ctx, "POST", "/ping", map[string]any{"peer": peer, "count": count}, &r); err != nil {
+		return nil, err
+	}
+	return &r, nil
 }
 
 // GetStatus 通过本地接口查询客户端状态（addr 为空时用默认地址）。

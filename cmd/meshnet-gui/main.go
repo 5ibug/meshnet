@@ -48,6 +48,8 @@ type gui struct {
 	icon string
 	upd  *updater
 
+	shownPopup map[int64]bool // 已经为之打开过窗口的强制公告
+
 	checkNow  bool // 托盘菜单点了“检查更新”：窗口页面下次刷新时执行检查并显示结果
 	askLogout bool // 托盘菜单点了“退出登录”：窗口页面下次刷新时请用户确认
 
@@ -197,9 +199,31 @@ func (g *gui) poll() {
 	for {
 		st, err := g.fetch()
 		g.updateTray(st, err)
+		g.showPopups(st, err)
 		g.syncService(st)
 		g.ensureService(err)
 		time.Sleep(2 * time.Second)
+	}
+}
+
+// showPopups 有新的强制公告时打开窗口（页面负责弹窗显示，用户确认后标记已读），每条只打开一次。
+func (g *gui) showPopups(st *client.Status, err error) {
+	if err != nil || st == nil || len(st.Popups) == 0 {
+		return
+	}
+	g.mu.Lock()
+	if g.shownPopup == nil {
+		g.shownPopup = map[int64]bool{}
+	}
+	fresh := false
+	for _, m := range st.Popups {
+		if !g.shownPopup[m.ID] {
+			g.shownPopup[m.ID], fresh = true, true
+		}
+	}
+	g.mu.Unlock()
+	if fresh {
+		g.show()
 	}
 }
 
@@ -338,6 +362,7 @@ func (g *gui) buildMenu(st *client.Status, err error) {
 		}
 	}
 	m.AddSeparator()
+	m.Add("问题反馈…").OnClick(func(*application.Context) { g.app.Browser.OpenURL(protocol.FeedbackURL) })
 	m.Add("检查更新…").OnClick(func(*application.Context) {
 		g.mu.Lock()
 		g.checkNow = true
@@ -479,6 +504,60 @@ func (g *gui) routes(mux *http.ServeMux) {
 			go g.upd.autoInstall()
 		}
 		writeJSON(w, map[string]any{"status": st})
+	})
+	// 消息中心、延迟检测：转发给后台服务的本地接口
+	mux.HandleFunc("GET /api/messages", func(w http.ResponseWriter, r *http.Request) {
+		ctx, cancel := context.WithTimeout(r.Context(), 20*time.Second)
+		defer cancel()
+		resp, err := g.lc.Messages(ctx)
+		if err != nil {
+			writeErr(w, err)
+			return
+		}
+		writeJSON(w, resp)
+	})
+	mux.HandleFunc("POST /api/messages/read", func(w http.ResponseWriter, r *http.Request) {
+		var req protocol.MessagesReadRequest
+		if json.NewDecoder(r.Body).Decode(&req) != nil {
+			writeErr(w, errors.New("请求格式错误"))
+			return
+		}
+		ctx, cancel := context.WithTimeout(r.Context(), 20*time.Second)
+		defer cancel()
+		resp, err := g.lc.MarkRead(ctx, req.IDs)
+		if err != nil {
+			writeErr(w, err)
+			return
+		}
+		writeJSON(w, resp)
+	})
+	mux.HandleFunc("GET /api/links", func(w http.ResponseWriter, r *http.Request) {
+		ctx, cancel := context.WithTimeout(r.Context(), 20*time.Second)
+		defer cancel()
+		resp, err := g.lc.Links(ctx)
+		if err != nil {
+			writeErr(w, err)
+			return
+		}
+		writeJSON(w, resp)
+	})
+	mux.HandleFunc("POST /api/ping", func(w http.ResponseWriter, r *http.Request) {
+		var req struct {
+			Peer  string `json:"peer"`
+			Count int    `json:"count"`
+		}
+		if json.NewDecoder(r.Body).Decode(&req) != nil || req.Peer == "" {
+			writeErr(w, errors.New("请指定要检测的设备"))
+			return
+		}
+		ctx, cancel := context.WithTimeout(r.Context(), 30*time.Second)
+		defer cancel()
+		res, err := g.lc.Ping(ctx, req.Peer, req.Count)
+		if err != nil {
+			writeErr(w, err)
+			return
+		}
+		writeJSON(w, res)
 	})
 	mux.HandleFunc("POST /api/copy", func(w http.ResponseWriter, r *http.Request) {
 		var req struct{ Text string }

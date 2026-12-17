@@ -42,15 +42,16 @@ type userState struct {
 
 // pendingAuth 是一次浏览器授权登录：设备生成授权码，用户在网页上批准后设备即可取回令牌。
 type pendingAuth struct {
-	Code     string
-	NodeKey  key.Public
-	Hostname string
-	OS       string
-	Created  time.Time
-	Expires  time.Time
-	Approved string // 批准的账号
-	Denied   bool
-	IP       string // 发起请求的来源地址（限制每个来源的待批准数量）
+	Code      string
+	NodeKey   key.Public
+	Hostname  string
+	OS        string
+	Created   time.Time
+	Expires   time.Time
+	Approved  string // 批准的账号
+	Denied    bool
+	IP        string // 发起请求的来源地址（限制每个来源的待批准数量）
+	MachineID string
 }
 
 func (s *Server) registerUser() {
@@ -374,7 +375,7 @@ func (s *Server) userDeleteDevice(w http.ResponseWriter, r *http.Request, user s
 	s.eventLocked("device", d.User, fmt.Sprintf("在用户面板移除了设备 %s", d.Name))
 	s.saveLocked()
 	s.mu.Unlock()
-	s.kick(d.NodeKey)
+	s.kick(d.NodeKey, d.User)
 	w.WriteHeader(http.StatusNoContent)
 }
 
@@ -463,7 +464,7 @@ func (s *Server) handleAuthStart(w http.ResponseWriter, r *http.Request) {
 	s.user.pending[code] = &pendingAuth{
 		Code: code, NodeKey: req.NodeKey,
 		Hostname: sanitizeName(req.Hostname), OS: req.OS,
-		Created: now, Expires: now.Add(authCodeTTL), IP: ip,
+		Created: now, Expires: now.Add(authCodeTTL), IP: ip, MachineID: req.MachineID,
 	}
 	writeJSON(w, http.StatusOK, protocol.AuthStartResponse{
 		Code:      code,
@@ -503,7 +504,7 @@ func (s *Server) handleAuthPoll(w http.ResponseWriter, r *http.Request) {
 			writeErr(w, http.StatusForbidden, "账号已停用，请联系管理员")
 			return
 		}
-		resp, status, msg := s.loginDeviceLocked(p.Approved, p.NodeKey, p.Hostname, p.OS, "浏览器授权")
+		resp, status, msg := s.loginDeviceLocked(p.Approved, p.NodeKey, p.Hostname, p.OS, "浏览器授权", p.MachineID)
 		if resp == nil {
 			writeErr(w, status, msg)
 			return

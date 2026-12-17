@@ -44,6 +44,8 @@ type Options struct {
 	User      string
 	Password  string
 	Hostname  string
+	// MachineID 是宿主提供的设备标识原始值（如手机应用的设备 ID），为空时使用系统的机器 ID，见 machineid.go。
+	MachineID string
 	// 没有提供 User 和 Password 时使用浏览器授权登录：ShowAuth 负责把网址和授权码告诉用户
 	// （打印、打开浏览器等），之后客户端轮询直到用户在网页上批准。
 	ShowAuth func(url, code string)
@@ -66,6 +68,8 @@ type Options struct {
 
 	// onEngine 在引擎启动（非 nil）和停止（nil）时调用，供 Backend 查询运行状态。
 	onEngine func(*engine)
+	// mid 是发给服务器的设备标识（EnsureLogin 计算）
+	mid string
 	// Version 是客户端版本，出现在本地接口的状态中。
 	Version string
 
@@ -125,7 +129,14 @@ func EnsureLogin(ctx context.Context, o *Options) (*State, error) {
 		}
 		st.Token = ""
 	}
+	hadMID := st.MachineID
+	o.mid = machineID(o, st)
 	if st.Token != "" {
+		if st.MachineID != hadMID {
+			if err := st.Save(o.StatePath); err != nil {
+				return nil, fmt.Errorf("保存状态失败: %w", err)
+			}
+		}
 		return st, nil
 	}
 
@@ -152,11 +163,12 @@ func EnsureLogin(ctx context.Context, o *Options) (*State, error) {
 			return nil, errors.New("尚未登录：请提供密码")
 		}
 		resp, err = Register(ctx, st.Server, protocol.RegisterRequest{
-			User:     st.User,
-			Password: pw,
-			Hostname: hostname,
-			OS:       deviceOS(),
-			NodeKey:  st.PrivateKey.Public(),
+			User:      st.User,
+			Password:  pw,
+			Hostname:  hostname,
+			OS:        deviceOS(),
+			NodeKey:   st.PrivateKey.Public(),
+			MachineID: o.mid,
 		})
 	} else {
 		resp, err = browserLogin(ctx, o, st, hostname)
@@ -187,9 +199,10 @@ func deviceOS() string {
 // browserLogin 发起浏览器授权，等待用户在网页上批准后返回登录结果。
 func browserLogin(ctx context.Context, o *Options, st *State, hostname string) (*protocol.RegisterResponse, error) {
 	start, err := AuthStart(ctx, st.Server, protocol.AuthStartRequest{
-		Hostname: hostname,
-		OS:       deviceOS(),
-		NodeKey:  st.PrivateKey.Public(),
+		Hostname:  hostname,
+		OS:        deviceOS(),
+		NodeKey:   st.PrivateKey.Public(),
+		MachineID: o.mid,
 	})
 	if err != nil {
 		return nil, err
@@ -261,6 +274,8 @@ func Run(ctx context.Context, o Options) error {
 	tunName, _ := tdev.Name()
 	tdev = wrapLoopback(tdev, nm.Self.IP, dns)
 	sub := newSubnetForwarder(o.MTU, o.SubnetDial, o.logf)
+	selfIP := nm.Self.IP
+	sub.self.Store(&selfIP) // 回应延迟检测要用（apply 时也会更新）
 	defer sub.close()
 	tdev = wrapSubnet(tdev, sub, o.MTU)
 	var dnsErr string
@@ -362,7 +377,13 @@ func Run(ctx context.Context, o Options) error {
 	}
 
 	go e.reportLoop(ctx, st, reportNow)
+	go e.messageLoop(ctx, st)
 	go e.netmonLoop(ctx)
+
+	self := struct {
+		IP     netip.Addr
+		Prefix netip.Prefix
+	}{nm.Self.IP, nm.Prefix}
 
 	// 网络地图长轮询。应用失败（如系统路由没加上）时按退避间隔重试同一份配置，期间照常接收新配置。
 	since := nm.Version
@@ -414,6 +435,11 @@ func Run(ctx context.Context, o Options) error {
 			continue // 长轮询超时，无变化
 		}
 		since = nm.Version
+		if nm.Self.IP != self.IP || nm.Prefix != self.Prefix {
+			// 账号的虚拟网段改了（本机换了虚拟 IP）：虚拟网卡的地址只在创建时设置，重新连接以使用新地址
+			o.logf("本机虚拟 IP 变为 %v（网段 %v），重新连接", nm.Self.IP, nm.Prefix)
+			return errReconfigure
+		}
 		if err := e.apply(nm); err != nil {
 			wait := retry.failed(nm, time.Now())
 			o.logf("应用网络配置失败: %v，%v 后重试", err, wait)
@@ -483,6 +509,8 @@ type engine struct {
 	}
 	routeNotes map[netip.Prefix]string // 对端转发、但本机没有使用的网段及原因（状态显示用）
 
+	msgs messageCache // 消息中心（公告）
+
 	netChg struct {
 		sync.Mutex
 		pending bool   // 宿主通知的网络变化正在等待合并
@@ -517,7 +545,7 @@ func (e *engine) reportLoop(ctx context.Context, st *State, trigger <-chan struc
 	var lastAt time.Time
 	report := func() {
 		req := protocol.ReportRequest{Endpoints: e.ms.Endpoints(), NAT: e.ms.NAT(), IPv6: e.ms.IPv6(), Routes: e.advertised(), Peers: e.ms.PeerStatus(), PortMap: e.ms.PortMap(), Version: e.status.version,
-			HomeRelay: e.rc.Home(), RelayLatency: e.rc.Latencies(), OS: deviceOS()}
+			HomeRelay: e.rc.Home(), RelayLatency: e.rc.Latencies(), OS: deviceOS(), MachineID: e.opts.mid}
 		if req.Endpoints == nil {
 			req.Endpoints = []netip.AddrPort{}
 		}

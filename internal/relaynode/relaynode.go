@@ -101,6 +101,7 @@ type Node struct {
 	started   protocol.RelayRegion // 启动时的配置：端口变化需要重启才能生效
 	enabled   bool
 	ticketKey ed25519.PublicKey
+	onlyUser  string // 用户自建的节点：只接受这个账号的票据（来自心跳）
 	revoked   map[key.Public]time.Time
 	stunPort  int
 	stunErr   string
@@ -276,9 +277,13 @@ func (n *Node) auth(token string) (relay.Identity, bool) {
 	issued := time.Unix(t.Issued, 0)
 	n.mu.Lock()
 	rt, revoked := n.revoked[t.NodeKey]
+	only := n.onlyUser
 	n.mu.Unlock()
 	if revoked && !issued.After(rt) {
 		return relay.Identity{}, false
+	}
+	if only != "" && t.User != only {
+		return relay.Identity{}, false // 用户自建的节点不给其他账号用
 	}
 	return relay.Identity{Key: t.NodeKey, User: t.User, Issued: issued, Expires: time.Unix(t.Expires, 0)}, true
 }
@@ -321,7 +326,10 @@ func (n *Node) Heartbeat(ctx context.Context) error {
 		}
 		n.logf("节点配置：%s（%s）%s，%s，%s", resp.Region.Name, resp.Region.Code, resp.Region.URL, stunDesc, state)
 	}
-	n.region, n.enabled, n.ticketKey, n.revoked = resp.Region, resp.Enabled, pub, revoked
+	if n.onlyUser != resp.User && resp.User != "" {
+		n.logf("这是账号 %s 自建的节点，只接受该账号的设备", resp.User)
+	}
+	n.region, n.enabled, n.ticketKey, n.revoked, n.onlyUser = resp.Region, resp.Enabled, pub, revoked, resp.User
 	started := n.started
 	n.mu.Unlock()
 	if changed && n.opts.OnRegion != nil {

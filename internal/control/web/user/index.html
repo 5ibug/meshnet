@@ -86,6 +86,7 @@
     <a class="brand" href="/" aria-label="MeshNet 首页">MeshNet</a>
     <nav class="tabs" aria-label="主导航">
       <a href="#devices" data-tab="devices"><svg class="icon" aria-hidden="true"><use href="/assets/icons.svg#devices"/></svg>我的设备</a>
+      <a href="#network" data-tab="network"><svg class="icon" aria-hidden="true"><use href="/assets/icons.svg#network"/></svg>网络设置</a>
       <a href="#account" data-tab="account"><svg class="icon" aria-hidden="true"><use href="/assets/icons.svg#settings"/></svg>账号设置</a>
     </nav>
     <a class="cross-link" id="admin-link" href="/admin/" hidden>管理后台<svg class="icon" aria-hidden="true"><use href="/assets/icons.svg#arrow"/></svg></a>
@@ -163,6 +164,52 @@
     </div>
   </section>
 
+  <!-- 网络设置 -->
+  <section class="page" id="page-network" hidden>
+    <div class="toolbar"><h2>网络设置</h2></div>
+    <form class="panel setting-form net-form" id="net-form">
+      <div>
+        <h3>虚拟网段</h3>
+        <p class="net-current">当前网段 <code id="net-prefix"></code><span id="net-default-tag" class="cell-sub"></span></p>
+        <p class="login-hint">设备的虚拟 IP 从这个网段分配。如果它和某台设备所在的局域网（公司、家里的路由器）重叠，可以换一个不常用的网段。</p>
+      </div>
+      <label>新网段<input name="prefix" required placeholder="10.66.0.0/16" autocomplete="off" spellcheck="false"></label>
+      <p class="login-hint" id="net-rules"></p>
+      <div class="net-actions">
+        <button class="btn btn-primary" type="submit">更换网段</button>
+        <button class="btn" type="button" id="net-reset" hidden>恢复默认网段</button>
+      </div>
+      <p class="net-warn">更换后，所有设备换用新网段中的地址（保留在网段中的序号，如 10.88.0.5 → 10.66.0.5）。0.7.0 及以上版本的客户端几秒内自动换用新地址；旧版客户端需要断开后重新连接。</p>
+    </form>
+
+    <div class="toolbar toolbar-sub-section">
+      <h2>我的中继节点</h2>
+      <span class="toolbar-sub" id="my-relay-sub"></span>
+      <button class="btn btn-primary" id="toggle-relay" aria-controls="create-my-relay" aria-expanded="false"><svg class="icon" aria-hidden="true"><use href="/assets/icons.svg#plus"/></svg>添加节点</button>
+    </div>
+    <p class="panel relay-intro" id="relay-intro">在自己的服务器上运行中继节点：设备之间不能直连时，流量经你自己的节点转发。有节点在线时，本账号的设备只使用你的节点（主服务器的内置中继作为后备），不再使用公共节点。</p>
+    <form class="panel create-user" id="create-my-relay" hidden>
+      <label>名称<input name="name" required maxlength="32" placeholder="家里的服务器" autocomplete="off"></label>
+      <label class="relay-url-field">地址（域名或 IP，可带端口）<input name="url" required placeholder="https://relay.example.com:8443" autocomplete="off" spellcheck="false"></label>
+      <label class="relay-port-field">STUN 端口（UDP）<input name="stun_port" type="number" min="0" max="65535" value="3478" required></label>
+      <button class="btn btn-primary" type="submit">添加节点</button>
+    </form>
+    <div class="panel join-box" id="join-box" hidden>
+      <h3 id="join-title"></h3>
+      <p>在节点服务器上以 root 运行下面的命令，会自动下载、安装节点程序并绑定到你的账号。节点需要 Linux + systemd，安全组放行 <span id="join-ports"></span>。证书由节点自动生成和续签，不需要 80 / 443 端口。</p>
+      <div class="join-cmd"><code id="join-cmd"></code><button class="btn" type="button" id="join-copy">复制</button></div>
+      <p class="cell-sub" id="join-expires"></p>
+    </div>
+    <div class="panel table-wrap" id="my-relays-table" hidden>
+      <table>
+        <thead>
+          <tr><th>节点</th><th>状态</th><th>端口</th><th>使用情况</th><th class="actions">操作</th></tr>
+        </thead>
+        <tbody id="my-relay-rows"></tbody>
+      </table>
+    </div>
+  </section>
+
   <!-- 账号 -->
   <section class="page" id="page-account" hidden>
     <div class="toolbar"><h2>账号设置</h2></div>
@@ -182,6 +229,22 @@
     </form>
   </section>
 </div>
+
+<!-- 编辑中继节点 -->
+<dialog id="relay-dialog">
+  <form method="dialog" id="relay-form">
+    <h3 id="relay-dialog-title"></h3>
+    <label>名称<input name="name" required maxlength="32" autocomplete="off"></label>
+    <label>地址（域名或 IP，可带端口）<input name="url" required autocomplete="off" spellcheck="false"></label>
+    <label>STUN 端口（UDP，填 0 不提供）<input name="stun_port" type="number" min="0" max="65535" required></label>
+    <p class="cell-sub">改端口后节点会在 30 秒内自动重启并改用新端口；记得在安全组放行新端口。</p>
+    <p class="form-error" id="relay-dialog-error" role="alert"></p>
+    <div class="dialog-actions">
+      <button class="btn" type="button" id="relay-cancel">取消</button>
+      <button class="btn btn-primary" value="ok">保存</button>
+    </div>
+  </form>
+</dialog>
 
 <!-- 通用对话框 -->
 <dialog id="dialog">

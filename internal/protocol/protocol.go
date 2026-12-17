@@ -42,6 +42,8 @@ type RegisterRequest struct {
 	Hostname string     `json:"hostname"`
 	OS       string     `json:"os"`
 	NodeKey  key.Public `json:"node_key"`
+	// MachineID 是机器标识（系统机器 ID 的 SHA-256，十六进制），重装客户端也不变；用于公告已读和设备统计。
+	MachineID string `json:"machine_id,omitempty"`
 }
 
 type RegisterResponse struct {
@@ -53,9 +55,10 @@ type RegisterResponse struct {
 // AuthStartRequest 发起浏览器授权登录：客户端拿到授权码和网址，用户在网页上批准后，
 // 客户端用 AuthPollRequest 轮询取回与 RegisterResponse 相同的登录结果。
 type AuthStartRequest struct {
-	Hostname string     `json:"hostname"`
-	OS       string     `json:"os"`
-	NodeKey  key.Public `json:"node_key"`
+	Hostname  string     `json:"hostname"`
+	OS        string     `json:"os"`
+	NodeKey   key.Public `json:"node_key"`
+	MachineID string     `json:"machine_id,omitempty"` // 见 RegisterRequest.MachineID
 }
 
 type AuthStartResponse struct {
@@ -169,6 +172,8 @@ type ReportRequest struct {
 	// OS 是本机系统（同 RegisterRequest.OS）。登录后系统标识变了（例如飞牛 fnOS 应用升级后开始报 "fnos"），
 	// 服务端据此更新，不必重新登录。
 	OS string `json:"os,omitempty"`
+	// MachineID 见 RegisterRequest.MachineID。
+	MachineID string `json:"machine_id,omitempty"`
 }
 
 // RelayTicketResponse 是 POST /api/relay-ticket 的响应：客户端用票据连接独立中继节点。
@@ -290,6 +295,8 @@ type RelayHeartbeatResponse struct {
 	Revoked []RelayRevocation `json:"revoked,omitempty"`
 	// Update 不为空时节点应升级到这个版本（下载、校验后替换自身并重启）。
 	Update *RelayUpdate `json:"update,omitempty"`
+	// User 不为空时这是用户自建的节点：只接受该账号设备的票据。
+	User string `json:"user,omitempty"`
 }
 
 type RelayRevocation struct {

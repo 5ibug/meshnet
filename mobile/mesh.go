@@ -41,6 +41,9 @@ type Config struct {
 	MTU       int    // 0 表示默认 1280
 	LowMemory bool   // iOS 扩展：限制 Go 运行时与 wireguard-go 的内存（扩展约 50MB 上限）
 	Verbose   bool
+	// MachineID 是本机不随重装变化的标识原始值（iOS：identifierForVendor；Android：Settings.Secure.ANDROID_ID），
+	// 核心只把它加盐哈希后发给服务器，用于公告已读（强制公告只弹一次）和设备统计。为空时核心生成随机值存在 state.json。
+	MachineID string
 }
 
 // Engine 包装 client.Backend。整个应用（iOS：整个扩展）只创建一个。
@@ -91,6 +94,7 @@ func NewEngine(cfg *Config, host Host) (e *Engine, err error) {
 		Version:   cfg.Version,
 		MTU:       cfg.MTU,
 		Verbose:   cfg.Verbose,
+		MachineID: cfg.MachineID,
 		// 指定监听端口时不做端口映射（手机上拿不到默认网关，iOS 沙盒也不能执行 route 命令）
 		ListenAddr: ":41700",
 		MakeTUN:    e.makeTUN,
@@ -215,6 +219,74 @@ func (e *Engine) NetworkChanged() {
 	defer recoverLog(e)
 	e.b.NetworkChanged()
 }
+
+// Messages 返回消息中心的公告列表 JSON（protocol.MessagesResponse）：
+// {"messages":[{"id","kind":"popup|notice","title","body","time","read"}],"unread":N}，新的在前。
+// 需要已登录（不需要 VPN 打开）。Status() 里的 unread / popups 是连接期间定期刷新的缓存：
+// popups 非空时界面弹窗显示，用户确认后调用 MarkRead。
+func (e *Engine) Messages() (_ string, err error) {
+	defer recoverErr(&err)
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	r, err := e.b.Messages(ctx)
+	if err != nil {
+		return "", err
+	}
+	b, _ := json.Marshal(r)
+	return string(b), nil
+}
+
+// MarkRead 把公告标记为已读并返回最新列表（同 Messages）。idsJSON 是 ID 数组如 "[3,5]"，空字符串表示全部已读。
+func (e *Engine) MarkRead(idsJSON string) (_ string, err error) {
+	defer recoverErr(&err)
+	var ids []int64
+	if idsJSON != "" {
+		if err := json.Unmarshal([]byte(idsJSON), &ids); err != nil {
+			return "", fmt.Errorf("公告 ID 格式错误: %w", err)
+		}
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	r, err := e.b.MarkRead(ctx, ids)
+	if err != nil {
+		return "", err
+	}
+	b, _ := json.Marshal(r)
+	return string(b), nil
+}
+
+// Links 返回同账号设备之间的连接情况 JSON（protocol.LinksResponse）：devices 是全部设备，
+// links 是各设备上报的到其他设备的连接（from/to 为设备 id，direct、lan、latency_ms、relay 等）。
+// 用于延迟检测页面显示 B → C 的情况；本机到其他设备用 Ping 实时测量。
+func (e *Engine) Links() (_ string, err error) {
+	defer recoverErr(&err)
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	r, err := e.b.Links(ctx)
+	if err != nil {
+		return "", err
+	}
+	b, _ := json.Marshal(r)
+	return string(b), nil
+}
+
+// Ping 实时检测本机到对端（设备名、域名或虚拟 IP）的延迟，返回 client.PingResult 的 JSON：
+// {"peer","ip","sent","recv","rtts":[毫秒，超时为 -1],"min_ms","avg_ms","max_ms","loss_pct","path":"direct|relay|offline","addr","lan","relay","error"}。
+// count 为 0 时发 5 个探测包；耗时约 count×0.3 秒 + 2 秒，需在后台线程调用。需要 VPN 已连接。
+func (e *Engine) Ping(peer string, count int) (_ string, err error) {
+	defer recoverErr(&err)
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	r, err := e.b.Ping(ctx, peer, count)
+	if err != nil {
+		return "", err
+	}
+	b, _ := json.Marshal(r)
+	return string(b), nil
+}
+
+// FeedbackURL 是问题反馈地址（界面上的"问题反馈"入口打开它）。
+func FeedbackURL() string { return protocol.FeedbackURL }
 
 // Sleep / Wake 对应 iOS NEPacketTunnelProvider 的 sleep / wake，目前不做处理：
 // 唤醒后核心每 5 秒的网卡检测和保活会自行恢复连接。

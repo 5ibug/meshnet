@@ -15,6 +15,7 @@ import (
 	"github.com/charmbracelet/lipgloss"
 
 	"github.com/5ibug/meshnet/internal/client"
+	"github.com/5ibug/meshnet/internal/protocol"
 	"github.com/5ibug/meshnet/internal/update"
 )
 
@@ -235,6 +236,41 @@ func (m *model) key(k tea.KeyMsg) tea.Cmd {
 			m.o.OpenBrowser(link)
 			m.say("已在浏览器中下载新版本 "+u.Version, false)
 		}
+	case "p":
+		if p := m.selected(); p != nil && m.st.State == "running" {
+			if !p.Online {
+				m.say(p.Name+" 不在线", true)
+				return nil
+			}
+			m.say("正在检测到 "+p.Name+" 的延迟…", false)
+			m.busy = true
+			ip := p.IP.String()
+			return func() tea.Msg {
+				ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+				defer cancel()
+				r, err := m.o.Local.Ping(ctx, ip, 5)
+				if err != nil {
+					return actionMsg{err: err}
+				}
+				return actionMsg{text: pingText(r)}
+			}
+		}
+	case "m":
+		if len(m.st.Popups) > 0 {
+			var ids []int64
+			for _, msg := range m.st.Popups {
+				ids = append(ids, msg.ID)
+			}
+			return m.act("公告已标记为已读", func(ctx context.Context) error {
+				_, err := m.o.Local.MarkRead(ctx, ids)
+				return err
+			})
+		}
+	case "f":
+		if m.o.OpenBrowser != nil {
+			m.o.OpenBrowser(protocol.FeedbackURL)
+			m.say("已在浏览器中打开问题反馈页面", false)
+		}
 	case "w":
 		if m.o.OpenBrowser != nil {
 			m.o.OpenBrowser(strings.TrimRight(m.st.Server, "/") + "/user/")
@@ -242,6 +278,24 @@ func (m *model) key(k tea.KeyMsg) tea.Cmd {
 		}
 	}
 	return nil
+}
+
+// pingText 是延迟检测结果的一行描述。
+func pingText(r *client.PingResult) string {
+	path := map[string]string{"direct": "直连", "relay": "中继", "offline": "离线"}[r.Path]
+	if r.Path == "direct" && r.LAN {
+		path = "局域网直连"
+	}
+	if r.Path == "relay" && r.Relay != "" {
+		path = "中继（" + r.Relay + "）"
+	}
+	switch {
+	case r.Error != "":
+		return r.Peer + "：" + r.Error
+	case r.Recv == 0:
+		return fmt.Sprintf("%s：超时，%d 个探测包全部丢失（%s）", r.Peer, r.Sent, path)
+	}
+	return fmt.Sprintf("%s：平均 %.1fms（最小 %.1f / 最大 %.1f），丢包 %.0f%%，%s", r.Peer, r.AvgMs, r.MinMs, r.MaxMs, r.LossPct, path)
 }
 
 func (m *model) selected() *client.PeerInfo {
@@ -272,6 +326,16 @@ func (m *model) View() string {
 			line = "重要更新：" + line
 		}
 		b.WriteString("\n" + sRelay.Render(line))
+	}
+	if m.err == nil && m.st != nil {
+		for _, msg := range m.st.Popups {
+			b.WriteString("\n" + sRelay.Render("公告："+msg.Title) + "  " + sMuted.Render(strings.ReplaceAll(strings.TrimSpace(msg.Body), "\n", " ")))
+		}
+		if len(m.st.Popups) > 0 {
+			b.WriteString("\n" + sMuted.Render("按 m 标记为已读"))
+		} else if m.st.Unread > 0 {
+			b.WriteString("\n" + sMuted.Render(fmt.Sprintf("消息中心：%d 条未读（meshnet messages 查看）", m.st.Unread)))
+		}
 	}
 	b.WriteString("\n\n")
 	b.WriteString(m.body())
@@ -522,9 +586,9 @@ func (m *model) footer() string {
 			keys = append(keys, k("l", "登录"))
 		}
 		if m.st.State == "running" && len(m.st.Peers) > 0 {
-			keys = append(keys, k("↑↓", "选择"), k("c", "复制 IP"), k("n", "复制域名"))
+			keys = append(keys, k("↑↓", "选择"), k("p", "测延迟"), k("c", "复制 IP"), k("n", "复制域名"))
 		}
-		keys = append(keys, k("w", "网页面板"))
+		keys = append(keys, k("w", "网页面板"), k("f", "问题反馈"))
 		if m.st.Update != nil {
 			if m.st.CanInstall && update.Installable(m.st.Update) {
 				keys = append(keys, k("v", "安装新版本"))

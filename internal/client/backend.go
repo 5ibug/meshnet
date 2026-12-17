@@ -148,6 +148,9 @@ func (b *Backend) run(ctx context.Context) error {
 			if stopped {
 				continue
 			}
+			if errors.Is(err, errReconfigure) {
+				continue // 虚拟 IP 变了：立即用新地址重新连接
+			}
 			again := recheck
 			recheck = false
 			if errors.Is(err, ErrUnauthorized) && !errors.Is(err, errRemoved) && !again {
@@ -256,6 +259,7 @@ func (b *Backend) Status() *Status {
 		s.State = "running"
 	}
 	s.Error = lastErr
+	s.FeedbackURL = protocol.FeedbackURL
 	b.mu.Lock()
 	s.Update = b.upd
 	s.Installing, s.InstallError = b.installing, b.installErr
@@ -632,6 +636,51 @@ func (b *Backend) serve(ctx context.Context, addr string) error {
 			return
 		}
 		writeLocal(w, http.StatusOK, ap)
+	}))
+	mux.HandleFunc("GET /messages", func(w http.ResponseWriter, r *http.Request) {
+		resp, err := b.Messages(r.Context())
+		if err != nil {
+			writeLocalErr(w, err)
+			return
+		}
+		writeLocal(w, http.StatusOK, resp)
+	})
+	mux.HandleFunc("POST /messages/read", b.control(func(w http.ResponseWriter, r *http.Request) {
+		var req protocol.MessagesReadRequest
+		if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<16)).Decode(&req); err != nil {
+			writeLocal(w, http.StatusBadRequest, map[string]string{"error": "请求格式错误"})
+			return
+		}
+		resp, err := b.MarkRead(r.Context(), req.IDs)
+		if err != nil {
+			writeLocalErr(w, err)
+			return
+		}
+		writeLocal(w, http.StatusOK, resp)
+	}))
+	mux.HandleFunc("GET /links", func(w http.ResponseWriter, r *http.Request) {
+		resp, err := b.Links(r.Context())
+		if err != nil {
+			writeLocalErr(w, err)
+			return
+		}
+		writeLocal(w, http.StatusOK, resp)
+	})
+	mux.HandleFunc("POST /ping", b.control(func(w http.ResponseWriter, r *http.Request) {
+		var req struct {
+			Peer  string `json:"peer"`
+			Count int    `json:"count"`
+		}
+		if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096)).Decode(&req); err != nil || req.Peer == "" {
+			writeLocal(w, http.StatusBadRequest, map[string]string{"error": "请指定要检测的设备"})
+			return
+		}
+		res, err := b.Ping(r.Context(), req.Peer, req.Count)
+		if err != nil {
+			writeLocalErr(w, err)
+			return
+		}
+		writeLocal(w, http.StatusOK, res)
 	}))
 	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		// 拒绝浏览器发起的请求（跨站请求、DNS 重绑定）

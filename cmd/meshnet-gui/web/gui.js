@@ -59,6 +59,7 @@ async function act(fn, okMsg) {
 
 const copy = (text) => act(() => api("POST", "/copy", { text }), "已复制 " + text);
 
+const FEEDBACK_URL = "https://github.com/5ibug/meshnet/issues";
 const OS = { darwin: "macOS", windows: "Windows", linux: "Linux", ios: "iOS", android: "Android", fnos: "飞牛 fnOS" };
 const NAT = { none: "无（公网 IP）", easy: "锥型", hard: "对称型" };
 
@@ -132,6 +133,12 @@ function render(r) {
   }
   $("#account").title = server;
   $("#logout").hidden = !st || st.state === "needs_login" || st.state === "logging_in";
+  const loggedIn = !!(r.running && st && st.state !== "needs_login" && st.state !== "logging_in");
+  $("#msg-btn").hidden = !loggedIn;
+  $("#latency-btn").hidden = !(r.running && st?.state === "running");
+  if (!loggedIn) $("#msg-badge").hidden = true;
+  else renderMessagesBadge(st);
+  if ($("#latency").open && st?.state !== "running") $("#latency").close();
 
   if (!r.running) {
     // Windows：服务已安装、正在启动（如自动更新后重新启动）时不需要管理员授权，等几秒即可
@@ -248,7 +255,7 @@ function renderPeers() {
   $("#no-results").hidden = !peers.length || list.length > 0;
   const container = $("#peers");
   // 状态轮询不应打断用户对地址的悬停和键盘操作。
-  const key = JSON.stringify(list);
+  const key = JSON.stringify([list, pingResults, [...pinging]]);
   if (key === lastPeers && lastMinute === Math.floor(Date.now() / 60000)) return;
   lastPeers = key;
   lastMinute = Math.floor(Date.now() / 60000);
@@ -300,8 +307,9 @@ function peerRow(p) {
     ] : fmtAgo(p.last_seen)),
     h("div", { class: "via-cell" }, via,
       p.path === "direct" && p.idle ? h("small", null, "上次" + (p.lan ? "局域网直连" : "直连")) : null,
-      p.path === "direct" && !p.idle && p.latency_ms ? h("small", null, p.latency_ms.toFixed(1) + " ms") : null,
-      p.loss_pct >= 1 ? h("small", null, "丢包 " + Math.round(p.loss_pct) + "%") : null));
+      p.path === "direct" && !p.idle && p.latency_ms && !pingResults[p.ip] ? h("small", null, p.latency_ms.toFixed(1) + " ms") : null,
+      p.loss_pct >= 1 ? h("small", null, "丢包 " + Math.round(p.loss_pct) + "%") : null,
+      pingCell(p)));
 }
 
 // ---------- 子网路由 ----------
@@ -544,6 +552,206 @@ $("#svc-old-btn").addEventListener("click", () => {
   toast("请在系统弹出的窗口中输入管理员密码");
   act(() => api("POST", "/install"), "后台服务已更新");
 });
+
+// ---------- 延迟检测 ----------
+
+const pingResults = {}; // 虚拟 IP -> 最近一次检测结果
+const pinging = new Set();
+
+function pingSummary(r) {
+  if (r.error) return r.error;
+  if (!r.recv) return `超时，丢包 100%`;
+  return `${r.avg_ms.toFixed(1)} ms` + (r.loss_pct >= 1 ? ` · 丢包 ${Math.round(r.loss_pct)}%` : "");
+}
+
+function pathLabel(path, lan, relay) {
+  if (path === "direct") return lan ? "局域网直连" : "直连";
+  if (path === "relay") return relay ? `中继（${relay}）` : "中继";
+  return "离线";
+}
+
+function pingCell(p) {
+  if (!p.online) return null;
+  const ip = p.ip;
+  const r = pingResults[ip];
+  const busy = pinging.has(ip);
+  return [
+    r && !busy ? h("small", { class: "ping-res" + (r.recv ? "" : " bad"), title: r.rtts?.map((v) => (v < 0 ? "超时" : v.toFixed(1) + " ms")).join("  ") }, pingSummary(r)) : null,
+    h("button", { class: "ping-btn", disabled: busy || null, "aria-label": `检测到 ${p.name} 的延迟`, onclick: () => pingPeer(ip) },
+      icon("pulse"), busy ? "检测中…" : r ? "重新检测" : "测延迟"),
+  ];
+}
+
+async function pingPeer(ip) {
+  if (pinging.has(ip)) return;
+  pinging.add(ip);
+  renderPeers();
+  renderLatencyMine();
+  try {
+    pingResults[ip] = await api("POST", "/ping", { peer: ip, count: 5 });
+  } catch (e) {
+    pingResults[ip] = { error: e.message, recv: 0, rtts: [] };
+  } finally {
+    pinging.delete(ip);
+    renderPeers();
+    renderLatencyMine();
+  }
+}
+
+function renderLatencyMine() {
+  if (!$("#latency").open) return;
+  const peers = (last?.status?.peers || []).filter((p) => p.online);
+  $("#ping-all").disabled = !peers.length || peers.every((p) => pinging.has(p.ip));
+  if (!peers.length) {
+    $("#lat-mine").replaceChildren(h("li", { class: "lat-empty" }, "没有在线的其他设备"));
+    return;
+  }
+  $("#lat-mine").replaceChildren(...peers.map((p) => {
+    const r = pingResults[p.ip];
+    const busy = pinging.has(p.ip);
+    const val = busy ? "检测中…" : r ? pingSummary(r) : "—";
+    const path = r && !r.error ? pathLabel(r.path, r.lan, r.relay) : pathLabel(p.path, p.lan);
+    const detail = r && !busy && r.rtts?.length
+      ? `${path} · 最小 ${r.min_ms.toFixed(1)} / 最大 ${r.max_ms.toFixed(1)} ms · 收到 ${r.recv}/${r.sent}`
+      : path + (p.path === "direct" && p.latency_ms ? ` · 上次测得 ${p.latency_ms.toFixed(1)} ms` : "");
+    return h("li", { class: "lat-row" },
+      h("span", { class: "lat-name" }, p.name),
+      h("span", { class: "lat-val" + (r && !r.recv && !busy ? " bad" : "") }, val),
+      h("span", { class: "lat-sub" }, detail));
+  }));
+}
+
+async function renderLatencyOthers() {
+  const list = $("#lat-others");
+  try {
+    const d = await api("GET", "/links");
+    const self = last?.status?.self?.name;
+    const names = Object.fromEntries((d.devices || []).map((x) => [x.id, x.name]));
+    const links = (d.links || []).filter((l) => names[l.from] !== self && names[l.to] !== self);
+    if (!links.length) {
+      list.replaceChildren(h("li", { class: "lat-empty" }, "没有其他在线设备之间的连接数据"));
+      return;
+    }
+    list.replaceChildren(...links.map((l) => {
+      const path = l.direct ? (l.lan ? "局域网直连" : "直连") : l.relay ? `中继（${l.relay}）` : "中继";
+      const val = l.latency_ms ? `${l.latency_ms.toFixed(1)} ms` : "—";
+      const bits = [path];
+      if (l.loss_pct >= 1) bits.push(`丢包 ${Math.round(l.loss_pct)}%`);
+      if (l.idle) bits.push("空闲（上次测得）");
+      bits.push(fmtClock(l.updated) + " 上报");
+      return h("li", { class: "lat-row" },
+        h("span", { class: "lat-name" }, names[l.from] || "?", h("span", { class: "arrow" }, "→"), names[l.to] || "?"),
+        h("span", { class: "lat-val " + (l.direct ? "direct" : "relay") }, val),
+        h("span", { class: "lat-sub" }, bits.join(" · ")));
+    }));
+  } catch (e) {
+    list.replaceChildren(h("li", { class: "lat-empty" }, "无法获取：" + e.message));
+  }
+}
+
+function fmtClock(t) {
+  const d = new Date(t);
+  if (!t || d.getFullYear() < 2000) return "";
+  return `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
+}
+
+$("#latency-btn").addEventListener("click", () => {
+  $("#toast").classList.remove("show");
+  $("#lat-others").replaceChildren(h("li", { class: "lat-empty" }, "正在获取…"));
+  $("#latency").showModal();
+  renderLatencyMine();
+  renderLatencyOthers();
+});
+$("#close-latency").addEventListener("click", () => $("#latency").close());
+$("#ping-all").addEventListener("click", async () => {
+  const peers = (last?.status?.peers || []).filter((p) => p.online);
+  // 依次检测，避免同时发出太多探测包影响结果
+  for (const p of peers) await pingPeer(p.ip);
+  renderLatencyOthers();
+});
+
+// ---------- 消息中心 ----------
+
+let popupShowing = 0;
+
+function renderMessagesBadge(st) {
+  const n = st.unread || 0;
+  const badge = $("#msg-badge");
+  badge.hidden = !n;
+  badge.textContent = n > 99 ? "99+" : String(n);
+  $("#msg-btn").title = n ? `消息中心（${n} 条未读）` : "消息中心";
+  $("#msg-btn").setAttribute("aria-label", $("#msg-btn").title);
+  const p = (st.popups || [])[0];
+  if (p && !popupShowing && !$("#upd").open && !$("#confirm-logout").open) showPopup(p);
+}
+
+function showPopup(m) {
+  popupShowing = m.id;
+  $("#popup-title").textContent = m.title;
+  $("#popup-time").textContent = "公告 · " + fmtDate(m.time) + " " + fmtClock(m.time);
+  $("#popup-body").textContent = m.body || "";
+  $("#popup-error").textContent = "";
+  for (const d of ["#settings", "#msgs", "#latency", "#doctor", "#routes-dlg"]) if ($(d).open) $(d).close();
+  $("#popup").showModal();
+  $("#popup-ok").focus();
+}
+
+async function ackPopup() {
+  const id = popupShowing;
+  const btn = $("#popup-ok");
+  btn.disabled = true;
+  try {
+    await api("POST", "/messages/read", { ids: [id] });
+    $("#popup").close();
+    popupShowing = 0;
+    refresh();
+  } catch (e) {
+    $("#popup-error").textContent = "没有保存已读状态：" + e.message;
+  } finally {
+    btn.disabled = false;
+  }
+}
+
+$("#popup-ok").addEventListener("click", ackPopup);
+// Esc 不关闭强制公告：需要点“知道了”确认
+$("#popup").addEventListener("cancel", (e) => e.preventDefault());
+
+async function openMessages() {
+  $("#toast").classList.remove("show");
+  const list = $("#msg-list");
+  const status = $("#msgs-status");
+  status.textContent = "正在获取…";
+  list.replaceChildren();
+  $("#msgs").showModal();
+  try {
+    const d = await api("GET", "/messages");
+    const msgs = d.messages || [];
+    status.textContent = "";
+    if (!msgs.length) {
+      list.replaceChildren(h("li", { class: "msg-empty" }, "还没有消息"));
+      return;
+    }
+    list.replaceChildren(...msgs.map((m) => h("li", { class: "msg" + (m.read ? "" : " unread") },
+      h("div", { class: "msg-head" },
+        m.kind === "popup" ? h("span", { class: "msg-kind" }, "公告") : null,
+        h("strong", null, m.title),
+        h("time", { datetime: m.time }, fmtDate(m.time))),
+      m.body ? h("p", null, m.body) : null)));
+    // 打开消息中心即视为已读（列表里仍保留这次打开时的未读标记）
+    // 强制公告由弹窗确认；注意 ids 为空表示全部已读，所以没有要标记的就不请求
+    const ids = msgs.filter((m) => !m.read && m.kind !== "popup").map((m) => m.id);
+    if (ids.length) {
+      await api("POST", "/messages/read", { ids });
+      refresh();
+    }
+  } catch (e) {
+    status.textContent = "无法获取消息：" + e.message;
+  }
+}
+
+$("#msg-btn").addEventListener("click", openMessages);
+$("#close-msgs").addEventListener("click", () => $("#msgs").close());
+$("#feedback").addEventListener("click", () => openURL(FEEDBACK_URL));
 
 // ---------- 操作 ----------
 
