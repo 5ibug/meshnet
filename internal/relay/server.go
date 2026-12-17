@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/5ibug/meshnet/internal/key"
@@ -21,6 +22,12 @@ const (
 	readTimeout  = 75 * time.Second // 客户端每 20 秒发一次 Ping
 	writeTimeout = 10 * time.Second
 	sendQueueLen = 512
+	// maxQueueBytes 限制每条连接待发送的字节数。只按帧数限制时，512 个 64KB 的帧就是 32MB，
+	// 一个账号开几十条连接互相灌包就能把控制服务器的内存耗尽。
+	maxQueueBytes = 1 << 20
+	// maxRelayPacket 是转发的单个包的上限。WireGuard 包不超过 MTU（默认 1280）加几十字节，
+	// 留足余量；更大的包只可能是恶意的，直接丢弃。
+	maxRelayPacket = 16 << 10
 )
 
 // Identity 是一条中继连接认证后的身份。
@@ -80,6 +87,7 @@ type sclient struct {
 	session string
 	conn    net.Conn
 	out     chan []byte
+	queued  atomic.Int64 // out 中待发送的字节数
 	done    chan struct{}
 	once    sync.Once
 }
@@ -206,6 +214,9 @@ func (s *Server) readLoop(c *sclient, br *bufio.Reader) {
 			if len(payload) < 32 {
 				return
 			}
+			if len(payload)-32 > maxRelayPacket {
+				continue
+			}
 			var dst key.Public
 			copy(dst[:], payload[:32])
 			s.forward(c, dst, payload[32:])
@@ -235,11 +246,17 @@ func (s *Server) forward(src *sclient, dst key.Public, pkt []byte) {
 }
 
 func (s *Server) enqueue(c *sclient, frame []byte) {
+	n := int64(len(frame))
+	if c.queued.Add(n) > maxQueueBytes {
+		c.queued.Add(-n)
+		return // 积压太多：丢包（与 UDP 语义一致，由上层 TCP 等重传）
+	}
 	select {
 	case c.out <- frame:
 	case <-c.done:
+		c.queued.Add(-n)
 	default:
-		// 队列满了直接丢包（与 UDP 语义一致，由上层 TCP 等重传）
+		c.queued.Add(-n) // 队列满了直接丢包
 	}
 }
 
@@ -248,6 +265,7 @@ func (s *Server) writeLoop(c *sclient) {
 	for {
 		select {
 		case f := <-c.out:
+			c.queued.Add(-int64(len(f)))
 			c.conn.SetWriteDeadline(time.Now().Add(writeTimeout))
 			if _, err := bw.Write(f); err != nil {
 				c.close()

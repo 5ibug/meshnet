@@ -28,9 +28,14 @@ func TestCompare(t *testing.T) {
 			t.Errorf("Compare(%q, %q) = %d, want %d", c.b, c.a, got, -c.want)
 		}
 	}
-	for _, v := range []string{"1.2", "01.2.3", "1.2.3-", "a.b.c", ""} {
+	for _, v := range []string{"1.2", "01.2.3", "1.2.3-", "a.b.c", "", "1.2.3-../../x", "1.2.3-a/b", "1.2.3-rc..1", "1.2.3-rc.", "1.2.3-a\\b"} {
 		if Valid(v) {
 			t.Errorf("Valid(%q) = true", v)
+		}
+	}
+	for _, v := range []string{"1.2.3", "v1.2.3-beta.1", "1.2.3-rc-2.x"} {
+		if !Valid(v) {
+			t.Errorf("Valid(%q) = false", v)
 		}
 	}
 }

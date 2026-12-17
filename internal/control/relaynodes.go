@@ -246,7 +246,7 @@ func (s *Server) handleRelayHeartbeat(w http.ResponseWriter, r *http.Request) {
 	if req.TLS != nil {
 		st.tls = req.TLS
 	}
-	st.addr = clientIP(r)
+	st.addr = s.clientIP(r)
 	st.stats = map[key.Public]relay.Stat{}
 	for ks, v := range req.Stats {
 		if k, err := key.ParsePublic(ks); err == nil {

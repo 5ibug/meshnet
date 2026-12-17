@@ -1,3 +1,6 @@
+// 测试用的 fakeHost 按 Android 的 Host 接口实现；iOS 上 Host 的签名不同，测试只在其他平台运行。
+//go:build !ios
+
 package mesh
 
 import (

@@ -38,7 +38,10 @@ func main() {
 	data := flag.String("data", "meshcontrol.db", "SQLite 数据库路径（账号、设备、版本）；旧版的 .json 数据文件会在首次启动时自动导入")
 	prefix := flag.String("prefix", "10.88.0.0/16", "虚拟网段")
 	signup := flag.Bool("signup", true, "是否允许在网页 /user/ 上注册账号的初始值（之后以管理后台中的设置为准）")
-	admins := flag.String("admin", "", "管理员账号，多个用逗号分隔；可登录 /admin/ 管理后台")
+	admins := flag.String("admin", "", "首次部署时的管理员账号，多个用逗号分隔：只在还没有任何管理员时生效（这个名字在网页上注册即成为管理员）")
+	ipHeader := flag.String("client-ip-header", "", "CDN 回源时携带真实客户端地址的请求头，如阿里云 ESA 的 Ali-Real-Client-Ip（用于登录限速；为空时取 X-Forwarded-For 最后一项）")
+	maxDevices := flag.Int("max-devices", 0, "每个账号最多登记的设备数（0 为默认 100，负数不限）")
+	publicRoutes := flag.Bool("allow-public-routes", false, "允许子网路由转发公网网段（默认只允许 10/8、172.16/12、192.168/16、100.64/10）")
 	publicURL := flag.String("public-url", "", "用户访问本服务的地址，如 https://mesh.example.com（经 CDN 回源时设置；-domain 模式自动推断）")
 	cert := flag.String("tls-cert", "", "自备 TLS 证书文件（与 -domain 二选一）")
 	keyFile := flag.String("tls-key", "", "自备 TLS 私钥文件")
@@ -61,7 +64,7 @@ func main() {
 			adminList = append(adminList, a)
 		}
 	}
-	srv, err := control.New(control.Options{DataPath: *data, Prefix: p, AllowSignup: *signup, Admins: adminList, PublicURL: *publicURL, ReleaseDir: *releaseDir, RelayBinDir: *relayBinDir, Version: version})
+	srv, err := control.New(control.Options{DataPath: *data, Prefix: p, AllowSignup: *signup, Admins: adminList, ClientIPHeader: *ipHeader, MaxDevicesPerUser: *maxDevices, AllowPublicRoutes: *publicRoutes, PublicURL: *publicURL, ReleaseDir: *releaseDir, RelayBinDir: *relayBinDir, Version: version})
 	if err != nil {
 		log.Fatal(err)
 	}

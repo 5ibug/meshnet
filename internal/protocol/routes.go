@@ -33,6 +33,25 @@ func CheckRoute(p, mesh netip.Prefix) error {
 	return nil
 }
 
+// privateRanges 是可以作为子网路由转发的私网地址段。
+var privateRanges = []netip.Prefix{
+	netip.MustParsePrefix("10.0.0.0/8"),
+	netip.MustParsePrefix("172.16.0.0/12"),
+	netip.MustParsePrefix("192.168.0.0/16"),
+	netip.MustParsePrefix("100.64.0.0/10"), // 运营商级 NAT（CGNAT）
+}
+
+// IsPrivateRoute 判断网段是否完全落在私网地址段内。
+// 公共服务器默认只允许转发私网网段：转发公网网段等于把设备变成访问互联网的出口。
+func IsPrivateRoute(p netip.Prefix) bool {
+	for _, r := range privateRanges {
+		if r.Bits() <= p.Bits() && r.Contains(p.Addr()) {
+			return true
+		}
+	}
+	return false
+}
+
 // ParseRoutes 解析逗号分隔的网段列表（如 "192.168.1.0/24,10.0.0.0/16"），检查后去重排序。
 // 单个地址（如 192.168.1.5）按 /32 处理；空字符串返回空列表。
 func ParseRoutes(s string, mesh netip.Prefix) ([]netip.Prefix, error) {

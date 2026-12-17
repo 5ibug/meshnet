@@ -206,7 +206,11 @@ func (e *Engine) Logout() (err error) {
 
 // NetworkChanged 由宿主在底层网络切换（或其地址变化）时调用，核心立即重建连接
 // （重置 P2P 路径、重连中继、重新收集候选地址）；未连接时让等待中的重连马上重试。
-// 可以频繁调用，核心会合并 300 ms 内的多次调用。Android 调用前先用 SetNetwork 更新网络信息。
+// 核心会合并 300 ms 内的多次调用，但每次（合并后）都会无条件重建，连接会短暂抖动，
+// 所以只在真的换了网络时调用：Android 在 ConnectivityManager 报告切换到另一个网络时，
+// iOS 在物理网卡或网关变化时（NWPathMonitor 在网络没变时也会频繁回调，要先过滤）。
+// 核心不按本机地址判断“没变就跳过”：换到另一个分配了相同内网地址的 Wi-Fi 时地址不变，但必须重建。
+// Android 调用前先用 SetNetwork 更新网络信息。
 func (e *Engine) NetworkChanged() {
 	defer recoverLog(e)
 	e.b.NetworkChanged()

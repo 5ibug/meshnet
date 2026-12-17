@@ -32,23 +32,55 @@ const (
 	adminCookie     = "meshnet_admin"
 	adminHeader     = "X-MeshNet-Admin"
 	adminSessionTTL = 12 * time.Hour
+	adminSessionMax = 7 * 24 * time.Hour // 无论是否活跃，登录满 7 天必须重新登录
 	maxLoginFails   = 5
 	loginLockTime   = 5 * time.Minute
 )
 
 type adminState struct {
 	sessions map[string]*adminSession // sha256(会话令牌) -> 会话
-	fails    map[string]*loginFail    // 用户名 -> 连续失败记录
+	fails    map[string]*loginFail    // 用户名 + 来源地址 -> 连续失败记录
+	pwLimit  rateLimiter              // 每个来源地址校验密码的频率
 }
 
 type adminSession struct {
-	user    string
-	expires time.Time
+	user     string
+	expires  time.Time // 空闲过期时间，活跃即续期
+	deadline time.Time // 绝对过期时间，不续期
+}
+
+// touch 续期会话：空闲过期时间往后推 ttl，但不超过绝对过期时间。
+func (a *adminSession) touch(now time.Time, ttl time.Duration) {
+	a.expires = now.Add(ttl)
+	if !a.deadline.IsZero() && a.expires.After(a.deadline) {
+		a.expires = a.deadline
+	}
 }
 
 type loginFail struct {
 	count int
-	until time.Time
+	last  time.Time // 最近一次失败
+	until time.Time // 锁定截止时间
+}
+
+func (s *Server) endAdminSessionsLocked(user string) {
+	for k, v := range s.admin.sessions {
+		if v.user == user {
+			delete(s.admin.sessions, k)
+		}
+	}
+}
+
+// endSessionsLocked 让某个账号在用户面板和管理后台的所有网页会话失效
+// （改密码、重置密码、停用、删除账号时）。keep 中的会话（sha256 后的令牌）保留。
+func (s *Server) endSessionsLocked(user string, keep ...string) {
+	for _, m := range []map[string]*adminSession{s.admin.sessions, s.user.sessions} {
+		for k, v := range m {
+			if v.user == user && !slices.Contains(keep, k) {
+				delete(m, k)
+			}
+		}
+	}
 }
 
 // dummyHash 用于用户不存在时也执行一次 bcrypt 比较，避免通过响应时间判断用户是否存在。
@@ -132,7 +164,7 @@ func (s *Server) requireAdmin(h adminHandler) http.HandlerFunc {
 		if sess != nil && time.Now().Before(sess.expires) {
 			if u := s.users[sess.user]; u != nil && u.Admin && !u.Disabled {
 				name = u.Name
-				sess.expires = time.Now().Add(adminSessionTTL) // 活跃即续期
+				sess.touch(time.Now(), adminSessionTTL) // 活跃即续期
 			}
 		}
 		if name == "" && sess != nil {
@@ -160,7 +192,7 @@ func (s *Server) adminLogin(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, "请求格式错误")
 		return
 	}
-	u, code, msg := s.verifyPassword(req.User, req.Password)
+	u, code, msg := s.verifyPassword(req.User, req.Password, s.clientIP(r))
 	if u == nil {
 		writeErr(w, code, msg)
 		return
@@ -181,7 +213,8 @@ func (s *Server) adminLogin(w http.ResponseWriter, r *http.Request) {
 			delete(s.admin.sessions, k)
 		}
 	}
-	s.admin.sessions[hashToken(tok)] = &adminSession{user: u.Name, expires: time.Now().Add(adminSessionTTL)}
+	now := time.Now()
+	s.admin.sessions[hashToken(tok)] = &adminSession{user: u.Name, expires: now.Add(adminSessionTTL), deadline: now.Add(adminSessionMax)}
 	s.eventLocked("admin", u.Name, "登录了管理后台")
 	http.SetCookie(w, &http.Cookie{
 		Name:     adminCookie,
@@ -224,10 +257,7 @@ func (s *Server) adminChangeOwnPassword(w http.ResponseWriter, r *http.Request, 
 		writeErr(w, http.StatusBadRequest, "新密码至少 6 位")
 		return
 	}
-	s.mu.Lock()
-	u := s.users[admin]
-	s.mu.Unlock()
-	if u == nil || bcrypt.CompareHashAndPassword(u.PasswordHash, []byte(req.Old)) != nil {
+	if u, _, _ := s.verifyPassword(admin, req.Old, s.clientIP(r)); u == nil {
 		writeErr(w, http.StatusBadRequest, "当前密码不正确")
 		return
 	}
@@ -237,10 +267,27 @@ func (s *Server) adminChangeOwnPassword(w http.ResponseWriter, r *http.Request, 
 		return
 	}
 	s.mu.Lock()
+	defer s.mu.Unlock()
+	u := s.users[admin]
+	if u == nil {
+		writeErr(w, http.StatusNotFound, "账号不存在")
+		return
+	}
+	old := u.PasswordHash
 	u.PasswordHash = hash
-	s.eventLocked("admin", admin, "修改了自己的密码")
-	s.saveLocked()
-	s.mu.Unlock()
+	if err := s.saveErrLocked(); err != nil {
+		u.PasswordHash = old
+		s.logf("保存失败: %v", err)
+		writeErr(w, http.StatusServiceUnavailable, "服务器暂时无法保存数据，密码没有修改，请稍后重试")
+		return
+	}
+	// 其他地方登录的管理后台和用户面板会话全部失效，只保留当前这个
+	cur := ""
+	if c, err := r.Cookie(adminCookie); err == nil {
+		cur = hashToken(c.Value)
+	}
+	s.endSessionsLocked(admin, cur)
+	s.eventLocked("admin", admin, "修改了自己的密码，其他登录已全部退出")
 	w.WriteHeader(http.StatusNoContent)
 }
 
@@ -592,6 +639,14 @@ func (s *Server) adminUpdateUser(w http.ResponseWriter, r *http.Request, admin s
 		u.PasswordHash = hash
 		s.eventLocked("admin", name, fmt.Sprintf("管理员 %s 重置了 %s 的密码", admin, name))
 	}
+	if hash != nil || u.Disabled || !u.Admin {
+		// 重置密码、停用后，原来登录的网页全部退出；取消管理员后，管理后台的会话也一并失效
+		if hash != nil || u.Disabled {
+			s.endSessionsLocked(name)
+		} else {
+			s.endAdminSessionsLocked(name)
+		}
+	}
 	s.saveLocked()
 	s.mu.Unlock()
 	for _, k := range kick {
@@ -621,6 +676,7 @@ func (s *Server) adminDeleteUser(w http.ResponseWriter, r *http.Request, admin s
 	}
 	delete(s.users, name)
 	delete(s.versions, name)
+	s.endSessionsLocked(name) // 同名账号以后重新注册，旧 Cookie 也不能登录
 	s.eventLocked("admin", name, fmt.Sprintf("管理员 %s 删除了账号 %s 及其 %d 台设备", admin, name, len(kick)))
 	s.saveLocked()
 	s.mu.Unlock()

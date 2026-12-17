@@ -17,7 +17,7 @@ import (
 	"github.com/5ibug/meshnet/internal/protocol"
 )
 
-// 子网路由：nas 转发“家里的局域网”198.51.100.0/24（测试中映射到本机回环地址上的服务），
+// 子网路由：nas 转发“家里的局域网”172.29.213.0/24（测试中映射到本机回环地址上的服务），
 // 批准后 laptop 可以经 nas 访问局域网设备的 TCP、UDP 服务；停用后无法访问。
 func TestSubnetRouter(t *testing.T) {
 	var finished atomic.Bool
@@ -62,10 +62,10 @@ func TestSubnetRouter(t *testing.T) {
 		}
 	}()
 
-	lan := netip.MustParsePrefix("198.51.100.0/24")
-	lanHost := netip.MustParseAddr("198.51.100.10")
+	lan := netip.MustParsePrefix("172.29.213.0/24")
+	lanHost := netip.MustParseAddr("172.29.213.10")
 	var dialed atomic.Int32
-	// nas 连接“局域网设备”时，把 198.51.100.10 换成本机回环地址上的服务
+	// nas 连接“局域网设备”时，把 172.29.213.10 换成本机回环地址上的服务
 	subnetDial := func(ctx context.Context, network, addr string) (net.Conn, error) {
 		ap, err := netip.ParseAddrPort(addr)
 		if err != nil || ap.Addr() != lanHost {

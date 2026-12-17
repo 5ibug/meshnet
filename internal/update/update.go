@@ -41,7 +41,7 @@ func parse(v string) (semver, bool) {
 	var s semver
 	core, pre, hasPre := strings.Cut(v, "-")
 	if hasPre {
-		if pre == "" {
+		if !validPre(pre) {
 			return s, false
 		}
 		s.pre = pre
@@ -58,6 +58,25 @@ func parse(v string) (semver, bool) {
 		s.n[i] = n
 	}
 	return s, true
+}
+
+// validPre 检查预发布段：以 '.' 分隔的非空标识符，只能含字母、数字和 '-'（语义化版本的规定）。
+// 版本号会用作目录名和网址的一部分，不能出现 '/'、'..' 之类的字符。
+func validPre(pre string) bool {
+	if pre == "" || len(pre) > 64 {
+		return false
+	}
+	for _, id := range strings.Split(pre, ".") {
+		if id == "" {
+			return false
+		}
+		for _, c := range id {
+			if !(c >= '0' && c <= '9' || c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c == '-') {
+				return false
+			}
+		}
+	}
+	return true
 }
 
 // Valid 判断 v 是否是合法的版本号（1.2.3 或 1.2.3-beta.1，可带前缀 v）。

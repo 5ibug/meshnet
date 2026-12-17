@@ -800,24 +800,33 @@ func (c *Conn) readLoop() {
 		if c.dropUDP() {
 			continue
 		}
-		src = netip.AddrPortFrom(src.Addr().Unmap(), src.Port())
-		b := buf[:n]
-		switch {
-		case disco.Is(b):
-			c.handleDisco(b, src, false, key.Public{})
-		case stun.IsResponse(b):
-			c.handleSTUN(b)
+		c.handleUDP(buf[:n], netip.AddrPortFrom(src.Addr().Unmap(), src.Port()))
+	}
+}
+
+// handleUDP 处理一个从公网收到的包。任何人都能往这个端口发包，
+// 所以解析器里的 bug 只丢掉这一个包，不能让整个进程崩溃。
+func (c *Conn) handleUDP(b []byte, src netip.AddrPort) {
+	defer func() {
+		if r := recover(); r != nil {
+			c.opts.Logf("magicsock: 丢弃来自 %v 的异常包（%d 字节）：%v", src, len(b), r)
+		}
+	}()
+	switch {
+	case disco.Is(b):
+		c.handleDisco(b, src, false, key.Public{})
+	case stun.IsResponse(b):
+		c.handleSTUN(b)
+	default:
+		c.mu.Lock()
+		k, ok := c.byAddr[src]
+		c.mu.Unlock()
+		if !ok {
+			return // 来源未经验证，丢弃
+		}
+		select {
+		case c.udpRecv <- relay.Packet{Src: k, Data: append([]byte(nil), b...)}:
 		default:
-			c.mu.Lock()
-			k, ok := c.byAddr[src]
-			c.mu.Unlock()
-			if !ok {
-				continue // 来源未经验证，丢弃
-			}
-			select {
-			case c.udpRecv <- relay.Packet{Src: k, Data: append([]byte(nil), b...)}:
-			default:
-			}
 		}
 	}
 }
@@ -1100,6 +1109,16 @@ func classifyNAT(mapped, local []netip.AddrPort) string {
 	return "easy"
 }
 
+// handleRelayDisco 处理经中继收到的打洞消息，同样不让解析异常拖垮进程。
+func (c *Conn) handleRelayDisco(p relay.Packet) {
+	defer func() {
+		if r := recover(); r != nil {
+			c.opts.Logf("magicsock: 丢弃经中继收到的异常打洞消息（%d 字节）：%v", len(p.Data), r)
+		}
+	}()
+	c.handleDisco(p.Data, netip.AddrPort{}, true, p.Src)
+}
+
 // ---------- STUN ----------
 
 func (c *Conn) handleSTUN(b []byte) {
@@ -1237,7 +1256,7 @@ func (b *bind) Open(port uint16) ([]conn.ReceiveFunc, uint16, error) {
 			select {
 			case p := <-c.rc.Recv():
 				if disco.Is(p.Data) {
-					c.handleDisco(p.Data, netip.AddrPort{}, true, p.Src)
+					c.handleRelayDisco(p)
 					continue
 				}
 				c.noteRelayRecv(p.Src)

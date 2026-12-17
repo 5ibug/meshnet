@@ -7,6 +7,7 @@ import (
 	"net/netip"
 	"slices"
 
+	"github.com/5ibug/meshnet/internal/key"
 	"github.com/5ibug/meshnet/internal/protocol"
 )
 
@@ -27,11 +28,23 @@ func effectiveRoutes(d *deviceRec) []netip.Prefix {
 // setAdvertisedLocked 更新设备申请转发的网段（来自客户端上报），返回是否有变化。
 func (s *Server) setAdvertisedLocked(d *deviceRec, routes []netip.Prefix) bool {
 	// 无效的网段直接忽略（客户端已经检查过，这里防御旧客户端或伪造请求）
-	var valid []netip.Prefix
+	var valid, public []netip.Prefix
 	for _, p := range routes {
-		if protocol.CheckRoute(p, s.opts.Prefix) == nil && !slices.Contains(valid, p) && len(valid) < protocol.MaxRoutes {
-			valid = append(valid, p)
+		if protocol.CheckRoute(p, s.opts.Prefix) != nil || slices.Contains(valid, p) || len(valid) >= protocol.MaxRoutes {
+			continue
 		}
+		if !s.routeAllowed(p) {
+			public = append(public, p)
+			continue
+		}
+		valid = append(valid, p)
+	}
+	if len(public) > 0 && !slices.Equal(public, s.rejectedRoutes[d.NodeKey]) {
+		if s.rejectedRoutes == nil {
+			s.rejectedRoutes = map[key.Public][]netip.Prefix{}
+		}
+		s.rejectedRoutes[d.NodeKey] = public
+		s.eventLocked("device", d.User, fmt.Sprintf("设备 %s 申请转发的 %s 是公网网段，本服务只允许转发局域网（私网）网段，已忽略", d.Name, protocol.FormatRoutes(public)))
 	}
 	protocol.SortPrefixes(valid)
 	if slices.Equal(valid, d.Routes) {
@@ -53,6 +66,34 @@ func (s *Server) setAdvertisedLocked(d *deviceRec, routes []netip.Prefix) bool {
 	}
 	s.saveLocked()
 	return true
+}
+
+// routeAllowed 判断本服务是否允许转发该网段（默认只允许私网网段，见 Options.AllowPublicRoutes）。
+func (s *Server) routeAllowed(p netip.Prefix) bool {
+	return s.opts.AllowPublicRoutes || protocol.IsPrivateRoute(p)
+}
+
+// dropDisallowedRoutesLocked 在启动时移除不再允许的网段（例如旧版本批准过的公网网段）。
+func (s *Server) dropDisallowedRoutesLocked() {
+	changed := false
+	for _, d := range s.devices {
+		keep := func(ps []netip.Prefix) []netip.Prefix {
+			out := ps[:0:0]
+			for _, p := range ps {
+				if s.routeAllowed(p) {
+					out = append(out, p)
+				} else {
+					changed = true
+					s.logf("设备 %s（账号 %s）的公网网段 %v 不再允许转发，已移除", d.Name, d.User, p)
+				}
+			}
+			return out
+		}
+		d.Routes, d.ApprovedRoutes = keep(d.Routes), keep(d.ApprovedRoutes)
+	}
+	if changed {
+		s.saveLocked()
+	}
 }
 
 // setApprovedLocked 设置设备已批准的网段（只能批准设备申请过的网段）。

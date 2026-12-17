@@ -9,14 +9,17 @@
 #   直连模式（域名直接解析到本机，服务端自动申请 Let's Encrypt 证书）：
 #     bash install-server.sh --domain <域名> [证书提醒邮箱]
 #
-#   指定管理员账号（可登录 https://<域名>/admin/ 管理后台，多个用逗号分隔）：
+#   指定管理员账号（首次部署时：这个名字在网页上注册后即成为管理员，多个用逗号分隔）：
 #     MESH_ADMIN=你的用户名 bash install-server.sh ...
+#
+#   CDN 回源时携带真实客户端地址的请求头（用于登录限速；阿里云 ESA 需在“托管转换”中开启）：
+#     MESH_CLIENT_IP_HEADER=Ali-Real-Client-Ip bash install-server.sh --cdn ...
 set -euo pipefail
 
 MODE="${1:-}"
 DOMAIN="${2:-}"
 if [[ "$MODE" != "--cdn" && "$MODE" != "--domain" ]] || [[ -z "$DOMAIN" ]]; then
-  sed -n '2,13p' "$0" | sed 's/^# \{0,1\}//'
+  sed -n '2,16p' "$0" | sed 's/^# \{0,1\}//'
   exit 1
 fi
 if [[ $EUID -ne 0 ]]; then
@@ -90,10 +93,23 @@ if [[ -f /etc/meshcontrol.env ]]; then
   fi
 fi
 [[ -n "$ADMINS" ]] && ARGS="$ARGS -admin $ADMINS"
+# 保留手工添加的其他参数
+IPHEADER="${MESH_CLIENT_IP_HEADER:-}"
+EXTRA=""
+if [[ -f /etc/meshcontrol.env ]]; then
+  [[ -z "$IPHEADER" ]] && IPHEADER="$(sed -n 's/^ARGS=.*-client-ip-header \([^ ]*\).*/\1/p' /etc/meshcontrol.env)"
+  MAXDEV="$(sed -n 's/^ARGS=.*-max-devices \([^ ]*\).*/\1/p' /etc/meshcontrol.env)"
+  [[ -n "$MAXDEV" ]] && EXTRA="$EXTRA -max-devices $MAXDEV"
+  grep -q -- "^ARGS=.*-allow-public-routes" /etc/meshcontrol.env && EXTRA="$EXTRA -allow-public-routes"
+fi
+[[ -n "$IPHEADER" ]] && ARGS="$ARGS -client-ip-header $IPHEADER"
+ARGS="$ARGS$EXTRA"
 cat > /etc/meshcontrol.env <<EOF
 # MeshNet 服务端参数，修改后执行 systemctl restart meshcontrol 生效
 # 域名: ${DOMAIN}（模式: ${MODE#--}）
-# -admin 指定的账号可以登录 /admin/ 管理后台；是否开放注册在管理后台"设置"页修改
+# -admin 只在还没有管理员时生效（之后在管理后台增删管理员）；是否开放注册在管理后台"设置"页修改
+# 可选：-client-ip-header <请求头> 真实客户端地址；-max-devices <N> 每账号设备上限（默认 100）；
+#       -allow-public-routes 允许子网路由转发公网网段（默认只允许私网网段）
 ARGS=$ARGS -signup=$SIGNUP -prefix 10.88.0.0/16
 EOF
 

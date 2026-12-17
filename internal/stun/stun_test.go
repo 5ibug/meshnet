@@ -63,3 +63,25 @@ func TestResponseRoundTrip(t *testing.T) {
 		t.Fatal("非请求应返回 nil")
 	}
 }
+
+// 最后一个属性长度不是 4 的倍数、又省略了填充时，解析不能越界（以前会 panic）。
+func TestParseResponseUnpaddedAttr(t *testing.T) {
+	b := make([]byte, 25)
+	binary.BigEndian.PutUint16(b[0:], bindingResp)
+	binary.BigEndian.PutUint16(b[2:], 5)
+	binary.BigEndian.PutUint32(b[4:], magicCookie)
+	binary.BigEndian.PutUint16(b[20:], 0x8022) // SOFTWARE
+	binary.BigEndian.PutUint16(b[22:], 1)
+	if _, _, err := ParseResponse(b); err == nil {
+		t.Fatal("没有映射地址的响应应当报错")
+	}
+}
+
+func FuzzParseResponse(f *testing.F) {
+	_, req := Request()
+	f.Add(Response(req, netip.MustParseAddrPort("203.0.113.9:1")))
+	f.Add(Response(req, netip.MustParseAddrPort("[2001:db8::1]:2")))
+	f.Fuzz(func(t *testing.T, b []byte) {
+		ParseResponse(b)
+	})
+}

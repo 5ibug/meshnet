@@ -386,7 +386,7 @@ func (s *Server) adminDeleteRelease(w http.ResponseWriter, r *http.Request, admi
 	s.saveLocked()
 	dir := s.releaseDir()
 	s.mu.Unlock()
-	if dir != "" && update.Valid(v) {
+	if dir != "" && update.Valid(v) && filepath.IsLocal(v) {
 		os.RemoveAll(filepath.Join(dir, v))
 	}
 	w.WriteHeader(http.StatusNoContent)
@@ -447,6 +447,10 @@ func (s *Server) adminUploadFile(w http.ResponseWriter, r *http.Request, admin s
 		}
 		if dir == "" {
 			writeErr(w, http.StatusBadRequest, "服务器没有配置安装包保存目录，只能填写外部下载地址")
+			return
+		}
+		if !filepath.IsLocal(v) {
+			writeErr(w, http.StatusBadRequest, "版本号无效")
 			return
 		}
 		size, sum, err := saveUpload(filepath.Join(dir, v), name, http.MaxBytesReader(w, r.Body, maxReleaseFile))

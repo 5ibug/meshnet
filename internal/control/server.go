@@ -13,6 +13,7 @@ import (
 	"log"
 	"net/http"
 	"net/netip"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -36,8 +37,17 @@ type Options struct {
 	// AllowSignup 为 true 时，任何人都可以在用户面板（/user/）注册账号。客户端不能注册，只能登录。
 	// 仅作为初始值：管理后台修改后保存在数据文件中，以数据文件为准。
 	AllowSignup bool
-	// Admins 中的账号在启动时被设为管理员（可登录管理后台）。
+	// Admins 用于首次部署时指定管理员：只在库里还没有任何管理员时生效——启动时把其中已存在的账号设为管理员，
+	// 或者其中的名字在网页上注册时直接成为管理员。有了管理员之后，增删管理员在管理后台进行。
 	Admins []string
+	// ClientIPHeader 是 CDN 回源时携带真实客户端地址的请求头（如阿里云 ESA 的 Ali-Real-Client-Ip），
+	// 用于频率限制和登录锁定。为空时取 X-Forwarded-For 的最后一项。
+	ClientIPHeader string
+	// MaxDevicesPerUser 是每个账号最多登记的设备数；0 表示默认值 defaultMaxDevices，负数表示不限。
+	MaxDevicesPerUser int
+	// AllowPublicRoutes 为 true 时允许子网路由转发公网网段；默认只允许私网网段
+	// （10.0.0.0/8、172.16.0.0/12、192.168.0.0/16、100.64.0.0/10）。
+	AllowPublicRoutes bool
 	// PublicURL 是用户访问本服务的地址（如 https://mesh.example.com）。经 CDN 回源且 CDN 不传
 	// X-Forwarded-Proto 时必须设置，否则生成的网址会是 http://，会话 Cookie 也不会带 Secure。
 	PublicURL string
@@ -116,12 +126,14 @@ type Server struct {
 	versions map[string]int64         // user -> 网络版本号
 	notify   map[string]chan struct{} // user -> 变化通知（关闭即广播）
 
-	allowSignup bool
-	events      []Event
-	admin       adminState
-	user        userState
-	reports     map[key.Public]*deviceReport // 客户端上报的连接状态
-	releases    map[string]*releaseRec       // 版本号 -> 发布记录
+	allowSignup    bool
+	lastSaveErr    time.Time                     // 最近一次保存失败并记录事件的时间（避免刷屏）
+	rejectedRoutes map[key.Public][]netip.Prefix // 最近一次因为是公网网段而忽略的申请（只用于避免重复记录事件）
+	events         []Event
+	admin          adminState
+	user           userState
+	reports        map[key.Public]*deviceReport // 客户端上报的连接状态
+	releases       map[string]*releaseRec       // 版本号 -> 发布记录
 
 	// 多中继（见 relaynodes.go）
 	relayNodes map[int]*relayNodeRec
@@ -144,6 +156,12 @@ func New(opts Options) (*Server, error) {
 	}
 	opts.Prefix = opts.Prefix.Masked()
 	opts.PublicURL = strings.TrimRight(opts.PublicURL, "/")
+	if opts.MaxDevicesPerUser == 0 {
+		opts.MaxDevicesPerUser = defaultMaxDevices
+	}
+	for i, a := range opts.Admins {
+		opts.Admins[i] = strings.ToLower(strings.TrimSpace(a))
+	}
 	if opts.Logf == nil {
 		opts.Logf = log.Printf
 	}
@@ -164,20 +182,17 @@ func New(opts Options) (*Server, error) {
 		stop:       make(chan struct{}),
 	}
 	s.allowSignup = opts.AllowSignup
+	s.admin.pwLimit = rateLimiter{every: 3 * time.Second, burst: 20} // 每个来源每分钟约 20 次
 	if err := s.load(); err != nil {
 		return nil, err
 	}
 	s.mu.Lock()
 	s.initTicketKeyLocked()
 	s.mu.Unlock()
-	for _, name := range opts.Admins {
-		name = strings.ToLower(strings.TrimSpace(name))
-		if u := s.users[name]; u != nil && !u.Admin {
-			u.Admin = true
-			s.logf("已将账号 %s 设为管理员", name)
-			s.saveLocked()
-		}
-	}
+	s.mu.Lock()
+	s.bootstrapAdminsLocked()
+	s.dropDisallowedRoutesLocked()
+	s.mu.Unlock()
 	s.relay = &relay.Server{
 		Auth:         s.authRelay,
 		OnConnect:    func(k key.Public, session string) { s.setOnline(k, true, session) },
@@ -218,7 +233,7 @@ func (s *Server) handleRegister(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	// 客户端只能登录已有账号；注册在网页上进行
-	u, code, msg := s.verifyPassword(req.User, req.Password)
+	u, code, msg := s.verifyPassword(req.User, req.Password, s.clientIP(r))
 	if u == nil {
 		if code == http.StatusUnauthorized {
 			msg += "。还没有账号请先在网页上注册：" + s.baseURL(r) + "/user/"
@@ -259,18 +274,33 @@ func (s *Server) CreateUser(name, password string, admin bool) error {
 	return nil
 }
 
-// verifyPassword 校验账号密码，连续失败 5 次锁定 5 分钟（客户端、用户面板、管理后台共用）。
+// verifyPassword 校验账号密码（客户端、用户面板、管理后台共用），ip 是请求来源地址。
 // 成功返回账号；失败返回 nil 与 HTTP 状态码、提示语。
-func (s *Server) verifyPassword(name, password string) (*userRec, int, string) {
+//
+// 防护措施：
+//   - 每个来源地址做 bcrypt 比较的频率有限（pwLimit），防止消耗 CPU；
+//   - 同一账号在同一来源地址连续失败 5 次后锁定 5 分钟。按“账号 + 来源”计数，
+//     别人输错密码不会把账号主人也锁在外面；
+//   - 只为存在的账号记录失败次数，不合法的用户名直接拒绝，失败记录表不会被任意用户名撑大。
+func (s *Server) verifyPassword(name, password, ip string) (*userRec, int, string) {
 	name = strings.ToLower(strings.TrimSpace(name))
+	if !validUserName(name) || len(password) > 1024 {
+		return nil, http.StatusUnauthorized, "用户名或密码错误"
+	}
+	now := time.Now()
+	fk := name + "\x00" + ip
 	s.mu.Lock()
 	if s.admin.fails == nil {
 		s.admin.fails = map[string]*loginFail{}
 	}
-	if f := s.admin.fails[name]; f != nil && time.Now().Before(f.until) {
-		left := time.Until(f.until).Round(time.Second)
+	if f := s.admin.fails[fk]; f != nil && now.Before(f.until) {
+		left := f.until.Sub(now).Round(time.Second)
 		s.mu.Unlock()
 		return nil, http.StatusTooManyRequests, fmt.Sprintf("密码错误次数过多，请 %v 后再试", left)
+	}
+	if !s.admin.pwLimit.allow(ip, now) {
+		s.mu.Unlock()
+		return nil, http.StatusTooManyRequests, "尝试太频繁，请稍后再试"
 	}
 	u := s.users[name]
 	hash := dummyHash // 用户不存在时也比较一次，避免通过响应时间判断账号是否存在
@@ -284,24 +314,89 @@ func (s *Server) verifyPassword(name, password string) (*userRec, int, string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if !ok {
-		f := s.admin.fails[name]
-		if f == nil {
+		if u == nil {
+			return nil, http.StatusUnauthorized, "用户名或密码错误"
+		}
+		f := s.admin.fails[fk]
+		if f == nil || now.Sub(f.last) > loginLockTime {
+			if f == nil && len(s.admin.fails) >= maxFailRecords {
+				s.pruneFailsLocked(now)
+			}
 			f = &loginFail{}
-			s.admin.fails[name] = f
+			s.admin.fails[fk] = f
 		}
 		f.count++
+		f.last = now
 		if f.count >= maxLoginFails {
 			f.count = 0
-			f.until = time.Now().Add(loginLockTime)
-			s.eventLocked("user", name, "密码错误次数过多，已锁定 5 分钟")
+			f.until = now.Add(loginLockTime)
+			s.eventLocked("user", name, fmt.Sprintf("来自 %s 的密码错误次数过多，已对该来源锁定 5 分钟", ip))
 		}
 		return nil, http.StatusUnauthorized, "用户名或密码错误"
 	}
-	delete(s.admin.fails, name)
+	delete(s.admin.fails, fk)
 	if u.Disabled {
 		return nil, http.StatusForbidden, "账号已停用，请联系管理员"
 	}
 	return u, 0, ""
+}
+
+// maxFailRecords 是登录失败记录的上限，超过时清掉已经过期的记录。
+const maxFailRecords = 20000
+
+func (s *Server) pruneFailsLocked(now time.Time) {
+	for k, f := range s.admin.fails {
+		if now.After(f.until) && now.Sub(f.last) > loginLockTime {
+			delete(s.admin.fails, k)
+		}
+	}
+	if len(s.admin.fails) >= maxFailRecords {
+		// 仍然太多：只保留正在锁定中的记录
+		for k, f := range s.admin.fails {
+			if now.After(f.until) {
+				delete(s.admin.fails, k)
+			}
+		}
+	}
+}
+
+// bootstrapAdminsLocked 处理 -admin 参数：库里已经有管理员时不做任何事（管理员在后台增删，
+// 降权和删除都不会在重启后被参数改回来）；还没有管理员时，把名单中已存在的账号设为管理员。
+func (s *Server) bootstrapAdminsLocked() {
+	if len(s.opts.Admins) == 0 {
+		return
+	}
+	if s.hasAdminLocked() {
+		for _, name := range s.opts.Admins {
+			if u := s.users[name]; u == nil || !u.Admin {
+				s.logf("提示：-admin 参数只在还没有管理员时生效；%s 不是管理员，如需要请在管理后台设置", name)
+			}
+		}
+		return
+	}
+	for _, name := range s.opts.Admins {
+		if u := s.users[name]; u != nil {
+			u.Admin = true
+			s.logf("已将账号 %s 设为管理员", name)
+		} else {
+			s.logf("管理员账号 %s 还不存在：在网页 /user/ 上注册这个名字即成为管理员", name)
+		}
+	}
+	s.saveLocked()
+}
+
+func (s *Server) hasAdminLocked() bool {
+	for _, u := range s.users {
+		if u.Admin {
+			return true
+		}
+	}
+	return false
+}
+
+// bootstrapAdminNameLocked 判断新注册的账号是否应直接成为管理员（首次部署、还没有管理员时）。
+func (s *Server) bootstrapAdminNameLocked(name string) bool {
+	return slices.Contains(s.opts.Admins, name) && !s.hasAdminLocked()
 }
 
 // loginDeviceLocked 让设备以某个账号登录（首次登录时分配虚拟 IP），返回新的设备令牌。
@@ -311,7 +406,12 @@ func (s *Server) loginDeviceLocked(user string, nodeKey key.Public, hostname, os
 	if d != nil && d.User != user {
 		return nil, http.StatusForbidden, "该设备密钥已属于其他账号"
 	}
-	if d == nil {
+	isNew := d == nil
+	var oldToken string
+	if isNew {
+		if max := s.opts.MaxDevicesPerUser; max > 0 && s.deviceCountLocked(user) >= max {
+			return nil, http.StatusForbidden, fmt.Sprintf("每个账号最多 %d 台设备，请先在网页上删除不用的设备", max)
+		}
 		ip, ok := s.allocIPLocked(user)
 		if !ok {
 			return nil, http.StatusServiceUnavailable, "虚拟 IP 已分配完"
@@ -319,6 +419,7 @@ func (s *Server) loginDeviceLocked(user string, nodeKey key.Public, hostname, os
 		d = &deviceRec{ID: randHex(8), User: user, NodeKey: nodeKey, IP: ip, Created: time.Now()}
 		s.devices[d.NodeKey] = d
 	} else if d.TokenHash != "" {
+		oldToken = d.TokenHash
 		delete(s.byToken, d.TokenHash)
 	}
 	token := randHex(32)
@@ -327,8 +428,21 @@ func (s *Server) loginDeviceLocked(user string, nodeKey key.Public, hostname, os
 	d.LastSeen = time.Now()
 	d.TokenHash = hashToken(token)
 	s.byToken[d.TokenHash] = d
+	if err := s.saveErrLocked(); err != nil {
+		// 没能保存就不能把令牌交给设备：重启后它会失效。恢复原状，让设备稍后重试。
+		s.logf("保存失败: %v", err)
+		delete(s.byToken, d.TokenHash)
+		if isNew {
+			delete(s.devices, d.NodeKey)
+		} else {
+			d.TokenHash = oldToken
+			if oldToken != "" {
+				s.byToken[oldToken] = d
+			}
+		}
+		return nil, http.StatusServiceUnavailable, "服务器暂时无法保存数据，请稍后重试"
+	}
 	s.bumpLocked(user)
-	s.saveLocked()
 	s.eventLocked("device", d.User, fmt.Sprintf("设备 %s 登录（%s），虚拟 IP %v", d.Name, via, d.IP))
 	return &protocol.RegisterResponse{Token: token, User: user, Self: s.nodeLocked(d)}, 0, ""
 }
@@ -581,19 +695,30 @@ func (s *Server) allocIPLocked(user string) (netip.Addr, bool) {
 }
 
 func (s *Server) uniqueNameLocked(user, base string, self *deviceRec) string {
-	taken := func(n string) bool {
-		for _, d := range s.devices {
-			if d != self && d.User == user && d.Name == n {
-				return true
-			}
+	taken := map[string]bool{}
+	for _, d := range s.devices {
+		if d != self && d.User == user {
+			taken[d.Name] = true
 		}
-		return false
 	}
 	name := base
-	for i := 2; taken(name); i++ {
+	for i := 2; taken[name]; i++ {
 		name = fmt.Sprintf("%s-%d", base, i)
 	}
 	return name
+}
+
+// defaultMaxDevices 是每个账号默认最多登记的设备数（Options.MaxDevicesPerUser）。
+const defaultMaxDevices = 100
+
+func (s *Server) deviceCountLocked(user string) int {
+	n := 0
+	for _, d := range s.devices {
+		if d.User == user {
+			n++
+		}
+	}
+	return n
 }
 
 // sanitizeName 规范化设备名：保留各国文字（含中文）、数字，空白和下划线转为连字符，最多 32 个字符。
@@ -725,6 +850,10 @@ func (s *Server) apply(p *persisted) {
 func (s *Server) saveLocked() {
 	if err := s.saveErrLocked(); err != nil {
 		s.logf("保存失败: %v", err)
+		if now := time.Now(); now.Sub(s.lastSaveErr) > time.Minute {
+			s.lastSaveErr = now
+			s.eventLocked("system", "", fmt.Sprintf("数据保存失败，重启前的改动可能丢失：%v", err))
+		}
 	}
 }
 

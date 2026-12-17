@@ -70,7 +70,8 @@ func ParseResponse(b []byte) (TxID, netip.AddrPort, error) {
 				mapped = ap
 			}
 		}
-		attrs = attrs[4+(l+3)&^3:]
+		// 属性按 4 字节对齐；最后一个属性可能省略填充，不能越界切片。
+		attrs = attrs[min(4+(l+3)&^3, len(attrs)):]
 	}
 	if mapped.IsValid() {
 		return t, mapped, nil

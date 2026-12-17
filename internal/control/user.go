@@ -4,7 +4,6 @@ import (
 	"crypto/rand"
 	"encoding/json"
 	"fmt"
-	"net"
 	"net/http"
 	"strings"
 	"time"
@@ -25,10 +24,12 @@ const (
 	userCookie     = "meshnet_user"
 	userHeader     = "X-MeshNet-User"
 	userSessionTTL = 7 * 24 * time.Hour
+	userSessionMax = 30 * 24 * time.Hour // 无论是否活跃，登录满 30 天必须重新登录
 
 	authCodeTTL      = 10 * time.Minute
 	authPollInterval = 2 * time.Second
-	maxPendingAuth   = 1000
+	maxPendingAuth   = 10000
+	maxPendingPerIP  = 10 // 每个来源地址同时待批准的登录请求数
 
 	signupPerHour = 5 // 每个来源地址每小时最多注册的账号数
 )
@@ -49,6 +50,7 @@ type pendingAuth struct {
 	Expires  time.Time
 	Approved string // 批准的账号
 	Denied   bool
+	IP       string // 发起请求的来源地址（限制每个来源的待批准数量）
 }
 
 func (s *Server) registerUser() {
@@ -97,7 +99,7 @@ func (s *Server) requireUser(h userHandler) http.HandlerFunc {
 		if sess != nil && time.Now().Before(sess.expires) {
 			if u := s.users[sess.user]; u != nil && !u.Disabled {
 				name = u.Name
-				sess.expires = time.Now().Add(userSessionTTL) // 活跃即续期
+				sess.touch(time.Now(), userSessionTTL) // 活跃即续期
 			}
 		}
 		if name == "" && sess != nil {
@@ -124,7 +126,7 @@ func (s *Server) startUserSessionLocked(w http.ResponseWriter, r *http.Request, 
 		}
 	}
 	tok := randHex(32)
-	s.user.sessions[hashToken(tok)] = &adminSession{user: user, expires: now.Add(userSessionTTL)}
+	s.user.sessions[hashToken(tok)] = &adminSession{user: user, expires: now.Add(userSessionTTL), deadline: now.Add(userSessionMax)}
 	http.SetCookie(w, &http.Cookie{
 		Name:     userCookie,
 		Value:    tok,
@@ -133,15 +135,6 @@ func (s *Server) startUserSessionLocked(w http.ResponseWriter, r *http.Request, 
 		Secure:   s.secureCookie(r),
 		SameSite: http.SameSiteStrictMode,
 	})
-}
-
-// endUserSessionsLocked 让某个账号的所有网页会话失效（例如修改密码后）。except 为保留的会话。
-func (s *Server) endUserSessionsLocked(user, except string) {
-	for k, v := range s.user.sessions {
-		if v.user == user && k != except {
-			delete(s.user.sessions, k)
-		}
-	}
 }
 
 func decodeUser(w http.ResponseWriter, r *http.Request, v any) bool {
@@ -156,19 +149,6 @@ func (s *Server) userConfig(w http.ResponseWriter, r *http.Request) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	writeJSON(w, http.StatusOK, map[string]any{"allow_signup": s.allowSignup, "server": s.baseURL(r)})
-}
-
-// clientIP 返回请求来源地址（经 CDN 时取 X-Forwarded-For 的第一个地址），仅用于注册频率限制。
-func clientIP(r *http.Request) string {
-	if xff := r.Header.Get("X-Forwarded-For"); xff != "" {
-		ip, _, _ := strings.Cut(xff, ",")
-		return strings.TrimSpace(ip)
-	}
-	host, _, err := net.SplitHostPort(r.RemoteAddr)
-	if err != nil {
-		return r.RemoteAddr
-	}
-	return host
 }
 
 func (s *Server) userRegister(w http.ResponseWriter, r *http.Request) {
@@ -215,7 +195,7 @@ func (s *Server) userRegister(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusConflict, "用户名已被使用")
 		return
 	}
-	ip := clientIP(r)
+	ip := s.clientIP(r)
 	if s.user.signups == nil {
 		s.user.signups = map[string][]time.Time{}
 	}
@@ -236,11 +216,21 @@ func (s *Server) userRegister(w http.ResponseWriter, r *http.Request) {
 		clear(s.user.signups)
 	}
 
-	s.users[name] = &userRec{Name: name, PasswordHash: hash, Created: now}
-	s.eventLocked("user", name, "在网页上注册了账号 "+name)
-	s.saveLocked()
+	u := &userRec{Name: name, PasswordHash: hash, Created: now, Admin: s.bootstrapAdminNameLocked(name)}
+	s.users[name] = u
+	if err := s.saveErrLocked(); err != nil {
+		delete(s.users, name)
+		s.logf("保存失败: %v", err)
+		writeErr(w, http.StatusServiceUnavailable, "服务器暂时无法保存数据，请稍后重试")
+		return
+	}
+	if u.Admin {
+		s.eventLocked("user", name, "在网页上注册了账号 "+name+"（-admin 指定，成为管理员）")
+	} else {
+		s.eventLocked("user", name, "在网页上注册了账号 "+name)
+	}
 	s.startUserSessionLocked(w, r, name)
-	writeJSON(w, http.StatusCreated, map[string]any{"user": name, "admin": false})
+	writeJSON(w, http.StatusCreated, map[string]any{"user": name, "admin": u.Admin})
 }
 
 func (s *Server) userLogin(w http.ResponseWriter, r *http.Request) {
@@ -255,7 +245,7 @@ func (s *Server) userLogin(w http.ResponseWriter, r *http.Request) {
 	if !decodeUser(w, r, &req) {
 		return
 	}
-	u, code, msg := s.verifyPassword(req.User, req.Password)
+	u, code, msg := s.verifyPassword(req.User, req.Password, s.clientIP(r))
 	if u == nil {
 		writeErr(w, code, msg)
 		return
@@ -295,7 +285,7 @@ func (s *Server) userChangePassword(w http.ResponseWriter, r *http.Request, user
 		writeErr(w, http.StatusBadRequest, "新密码至少 6 位")
 		return
 	}
-	if u, _, _ := s.verifyPassword(user, req.Old); u == nil {
+	if u, _, _ := s.verifyPassword(user, req.Old, s.clientIP(r)); u == nil {
 		writeErr(w, http.StatusBadRequest, "当前密码不正确")
 		return
 	}
@@ -317,7 +307,7 @@ func (s *Server) userChangePassword(w http.ResponseWriter, r *http.Request, user
 	if c, err := r.Cookie(userCookie); err == nil {
 		cur = hashToken(c.Value)
 	}
-	s.endUserSessionsLocked(user, cur)
+	s.endSessionsLocked(user, cur)
 	s.eventLocked("user", user, "修改了密码")
 	s.saveLocked()
 	w.WriteHeader(http.StatusNoContent)
@@ -451,6 +441,17 @@ func (s *Server) handleAuthStart(w http.ResponseWriter, r *http.Request) {
 			delete(s.user.pending, k)
 		}
 	}
+	ip := s.clientIP(r)
+	n := 0
+	for _, p := range s.user.pending {
+		if p.IP == ip {
+			n++
+		}
+	}
+	if n >= maxPendingPerIP {
+		writeErr(w, http.StatusTooManyRequests, "这个网络发起的登录请求太多，请先完成或等待之前的请求过期（10 分钟）")
+		return
+	}
 	if len(s.user.pending) >= maxPendingAuth {
 		writeErr(w, http.StatusServiceUnavailable, "待授权的设备太多，请稍后再试")
 		return
@@ -462,7 +463,7 @@ func (s *Server) handleAuthStart(w http.ResponseWriter, r *http.Request) {
 	s.user.pending[code] = &pendingAuth{
 		Code: code, NodeKey: req.NodeKey,
 		Hostname: sanitizeName(req.Hostname), OS: req.OS,
-		Created: now, Expires: now.Add(authCodeTTL),
+		Created: now, Expires: now.Add(authCodeTTL), IP: ip,
 	}
 	writeJSON(w, http.StatusOK, protocol.AuthStartResponse{
 		Code:      code,

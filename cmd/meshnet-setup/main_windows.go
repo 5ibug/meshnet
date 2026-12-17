@@ -152,9 +152,17 @@ func newWinBackend(uninstallMode bool) (*winBackend, error) {
 	p, err := openPayload(f, fi.Size())
 	switch {
 	case errors.Is(err, errNoPayload) || uninstallMode:
-		// 卸载程序就在安装目录里
+		// 卸载程序就在安装目录里。卸载会删除整个目录，所以必须确认这确实是 MeshNet 的安装目录：
+		// 下载不完整的安装程序（末尾没有安装包）放在“下载”文件夹里运行时，绝不能把“下载”文件夹删掉。
 		f.Close()
-		b.mode, b.dir = "uninstall", filepath.Dir(self)
+		dir := filepath.Dir(self)
+		if !isInstallDir(dir) {
+			if uninstallMode {
+				return nil, fmt.Errorf("%s 不是 MeshNet 的安装目录，没有卸载任何东西", dir)
+			}
+			return nil, errors.New("安装程序不完整（可能下载中断），请重新下载")
+		}
+		b.mode, b.dir = "uninstall", dir
 		return b, nil
 	case err != nil:
 		f.Close()
@@ -185,6 +193,23 @@ func (b *winBackend) info() setupInfo {
 func (b *winBackend) launch() { start(filepath.Join(b.dir, "meshnet-gui.exe"), "--show") }
 
 // installDir 是安装位置：%LOCALAPPDATA%\Programs\MeshNet（当前用户可写，窗口程序可以自己更新）。
+// isInstallDir 判断 dir 是否是 MeshNet 的安装目录：默认安装位置，或卸载信息里登记的位置。
+func isInstallDir(dir string) bool {
+	same := func(a string) bool {
+		return a != "" && strings.EqualFold(filepath.Clean(a), filepath.Clean(dir))
+	}
+	if d, err := installDir(); err == nil && same(d) {
+		return true
+	}
+	if k, err := registry.OpenKey(registry.CURRENT_USER, uninstKey, registry.QUERY_VALUE); err == nil {
+		defer k.Close()
+		if loc, _, err := k.GetStringValue("InstallLocation"); err == nil && same(loc) {
+			return true
+		}
+	}
+	return false
+}
+
 func installDir() (string, error) {
 	base, err := windows.KnownFolderPath(windows.FOLDERID_LocalAppData, 0)
 	if err != nil {

@@ -140,7 +140,10 @@ sudo MESH_ADMIN=你的用户名 bash install-server.sh --cdn mesh.example.com 80
 | `-release-dir` | 数据文件目录下的 `releases/` | 管理后台上传的安装包保存位置 |
 | `-prefix` | `10.88.0.0/16` | 虚拟网段 |
 | `-signup` | `true` | 是否允许在网页上注册账号（初始值，之后以管理后台的设置为准） |
-| `-admin` | 空 | 管理员账号，逗号分隔 |
+| `-admin` | 空 | 首次部署时的管理员账号，逗号分隔；只在还没有管理员时生效（这个名字在网页上注册即成为管理员），之后在管理后台增删管理员 |
+| `-client-ip-header` | 空 | CDN 回源时携带真实客户端地址的请求头（阿里云 ESA 为 `Ali-Real-Client-Ip`，需在“托管转换”中开启），用于登录限速；为空时取 `X-Forwarded-For` 最后一项 |
+| `-max-devices` | `100` | 每个账号最多登记的设备数，负数不限 |
+| `-allow-public-routes` | `false` | 允许子网路由转发公网网段；默认只允许 `10/8`、`172.16/12`、`192.168/16`、`100.64/10` |
 | `-tls-cert` / `-tls-key` | 空 | 使用自备证书 |
 | `-relay-bin-dir` | `/usr/local/share/meshnet` | 供中继节点下载的 `meshrelay-linux-{amd64,arm64}`（安装脚本自动放好） |
 
