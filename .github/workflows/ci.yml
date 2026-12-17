@@ -34,7 +34,7 @@ jobs:
           GOOS=windows CGO_ENABLED=0 go build -o /dev/null ./cmd/meshnet-gui
 
   gui-macos:
-    name: 桌面客户端（macOS）
+    name: 桌面客户端与 iOS 核心（macOS）
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@v7
@@ -43,6 +43,30 @@ jobs:
           go-version-file: go.mod
       - run: go vet ./cmd/meshnet-gui
       - run: go test ./cmd/meshnet-gui
+      # 手机核心（mobile/）由 meshnet-ios 链接；这里确认 gomobile 能生成 iOS 框架，改动不会让 iOS 构建失败
+      - name: gomobile bind（iOS）
+        run: |
+          go install golang.org/x/mobile/cmd/gomobile golang.org/x/mobile/cmd/gobind
+          export PATH="$(go env GOPATH)/bin:$PATH"
+          gomobile bind -target=ios,iossimulator -iosversion 16 -trimpath -o "$RUNNER_TEMP/Mesh.xcframework" ./mobile
+
+  mobile-android:
+    name: Android 核心（gomobile）
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+      # 手机核心（mobile/）由 meshnet-android 链接；参数与 meshnet-android 的 scripts/build-core.ps1 一致
+      - name: gomobile bind（Android）
+        run: |
+          go install golang.org/x/mobile/cmd/gomobile golang.org/x/mobile/cmd/gobind
+          export PATH="$(go env GOPATH)/bin:$PATH"
+          export ANDROID_NDK_HOME="$ANDROID_NDK_LATEST_HOME"
+          gomobile bind -target=android/arm64,android/amd64 -androidapi 26 -javapkg net.ibug.meshnet.core -trimpath \
+            -ldflags '-extldflags=-Wl,-z,max-page-size=16384' -o "$RUNNER_TEMP/mesh.aar" ./mobile
+          unzip -l "$RUNNER_TEMP/mesh.aar" | grep -E 'jni/.*/libgojni.so|classes.jar'
 
   setup-windows:
     name: 构建 Windows 安装程序

@@ -238,8 +238,9 @@ go test -race ./...
 | `internal/update` | 版本比较与更新检查 |
 | `tools/mkdmg` | 打包用：生成 macOS 拖拽安装镜像（背景图、图标位置、Finder 窗口设置） |
 | `internal/e2e` | 端到端测试 |
+| `mobile` | 手机客户端的 Go 核心门面（gomobile bind），iOS 和 Android 共用；平台差异用 build tag 区分 |
 
-相关仓库：[meshnet-ios](https://github.com/5ibug/meshnet-ios)（iOS，SwiftUI + Packet Tunnel 扩展）、[meshnet-android](https://github.com/5ibug/meshnet-android)（Android）、[meshnet-fnos](https://github.com/5ibug/meshnet-fnos)（飞牛 fnOS 应用）。
+相关仓库：[meshnet-ios](https://github.com/5ibug/meshnet-ios)（iOS，SwiftUI + Packet Tunnel 扩展）、[meshnet-android](https://github.com/5ibug/meshnet-android)（Android）、[meshnet-fnos](https://github.com/5ibug/meshnet-fnos)（飞牛 fnOS 应用）。手机仓库用 `gomobile bind` 编译本仓库的 `mobile/` 得到网络核心，按发布的 tag 引用；CI 会对 iOS 和 Android 各编译一次，改动 `mobile/` 的导出接口时要同步修改两个手机仓库的调用代码。
 
 ## P2P 直连如何工作
 
