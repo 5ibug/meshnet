@@ -384,7 +384,7 @@ function renderMyRelays(d) {
       h("td", null, r.online ? `${r.clients} 个连接` : "—", h("span", { class: "cell-sub" }, `${r.in_use} 台设备常驻`)),
       h("td", { class: "actions" },
         h("button", { class: "btn-text", onclick: () => editMyRelay(r) }, "编辑"),
-        h("button", { class: "btn-text", onclick: () => myRelayJoin(r) }, r.joined ? "重新安装" : "安装命令"),
+        h("button", { class: "btn-text", onclick: () => myRelayJoin(r) }, r.joined ? "重新安装" : "复制安装命令"),
         h("button", { class: "btn-text", onclick: () => setMyRelayEnabled(r, !r.enabled) }, r.enabled ? "停用" : "启用"),
         h("button", { class: "btn-text danger", onclick: () => deleteMyRelay(r) }, "删除")));
   }));
@@ -424,6 +424,7 @@ async function myRelayJoin(r) {
   act(async () => {
     const info = await api("POST", `/relays/${r.id}/join`);
     showJoin(info, `${r.name} 的安装命令`);
+    copyValue(info.command, "安装命令");
   });
 }
 

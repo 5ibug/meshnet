@@ -187,7 +187,7 @@
       <span class="toolbar-sub" id="my-relay-sub"></span>
       <button class="btn btn-primary" id="toggle-relay" aria-controls="create-my-relay" aria-expanded="false"><svg class="icon" aria-hidden="true"><use href="/assets/icons.svg#plus"/></svg>添加节点</button>
     </div>
-    <p class="panel relay-intro" id="relay-intro">在自己的服务器上运行中继节点：设备之间不能直连时，流量经你自己的节点转发。有节点在线时，本账号的设备只使用你的节点（主服务器的内置中继作为后备），不再使用公共节点。</p>
+    <p class="panel relay-intro" id="relay-intro">在自己的服务器上运行中继节点：设备之间不能直连时，流量经你自己的节点转发。有节点在线时，本账号的设备只使用你的节点（主服务器的内置中继作为后备），不再使用公共节点。<br>部署方法：点“添加节点”填写服务器地址，再把生成的安装命令复制到服务器上以 root 运行即可，节点会自动安装、绑定到你的账号并上线。</p>
     <form class="panel create-user" id="create-my-relay" hidden>
       <label>名称<input name="name" required maxlength="32" placeholder="家里的服务器" autocomplete="off"></label>
       <label class="relay-url-field">地址（域名或 IP，可带端口）<input name="url" required placeholder="https://relay.example.com:8443" autocomplete="off" spellcheck="false"></label>
